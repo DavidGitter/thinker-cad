@@ -1,0 +1,158 @@
+import { readFile } from 'node:fs/promises';
+import { expect, test, type Page } from '@playwright/test';
+
+const errors: string[] = [];
+
+test.beforeEach(async ({ page }) => {
+  errors.length = 0;
+  page.on('pageerror', (e) => errors.push(e.message));
+  page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
+  await page.goto('/');
+});
+
+test.afterEach(() => expect(errors).toEqual([]));
+
+const count = (page: Page) => page.getByTestId('object-count');
+const inspector = (page: Page) => page.getByTestId('inspector');
+const field = (page: Page, label: string, nth = 0) =>
+  inspector(page).locator('label', { hasText: label }).nth(nth).locator('input');
+const shape = (page: Page, name: string) =>
+  page.locator('aside').first().getByRole('button', { name });
+
+async function setField(page: Page, label: string, value: number, nth = 0) {
+  await field(page, label, nth).fill(String(value));
+  await field(page, label, nth).press('Enter');
+}
+
+async function exportSTL(page: Page): Promise<number> {
+  const download = page.waitForEvent('download');
+  await page.getByLabel('Export', { exact: true }).selectOption('stl');
+  return (await readFile(await (await download).path())).readUInt32LE(80);
+}
+
+test('build a plate with a hole, undo, export and reload', async ({ page }) => {
+  await shape(page, 'Box').click();
+  await setField(page, 'Width', 40);
+  await setField(page, 'Depth', 40);
+  await setField(page, 'Height', 8);
+  await setField(page, 'Z', 4);
+
+  await shape(page, 'Cylinder').click();
+  await expect(count(page)).toHaveText('2 objects');
+  await setField(page, 'X', 0);
+  await inspector(page).getByRole('button', { name: 'Hole' }).click();
+  await page.screenshot({ path: 'test-results/before-group.png' });
+
+  await page.keyboard.press('Control+a');
+  await page.getByRole('button', { name: 'Group', exact: true }).click();
+  await expect(count(page)).toHaveText('1 object');
+  await expect(field(page, 'Width')).toHaveValue('40');
+  await page.screenshot({ path: 'test-results/grouped.png' });
+
+  // A box has 12 triangles; a box with a round hole has far more.
+  expect(await exportSTL(page)).toBeGreaterThan(100);
+
+  await page.getByRole('button', { name: 'Undo' }).click();
+  await expect(count(page)).toHaveText('2 objects');
+  await page.getByRole('button', { name: 'Redo' }).click();
+  await expect(count(page)).toHaveText('1 object');
+
+  await expect(page.getByTestId('save-state')).toHaveText('Saved');
+  await page.reload();
+  await expect(count(page)).toHaveText('1 object');
+});
+
+test('drag a shape in, move it with the mouse, and use text and import', async ({ page }) => {
+  const viewport = page.getByTestId('viewport');
+  const box = (await viewport.boundingBox())!;
+  const centre = { x: box.width / 2, y: box.height / 2 };
+
+  await shape(page, 'Box').dragTo(viewport, { targetPosition: centre });
+  await expect(count(page)).toHaveText('1 object');
+  const startX = await field(page, 'X').inputValue();
+  // Autosave takes longer than the first mesh, so the shape is on screen after this.
+  await expect(page.getByTestId('save-state')).toHaveText('Saved');
+
+  // The box stands on the drop point. Grab the lower part of its body.
+  const grab = { x: box.x + centre.x - 25, y: box.y + centre.y + 5 };
+  await page.mouse.move(grab.x, grab.y);
+  await page.mouse.down();
+  await page.mouse.move(grab.x + 120, grab.y, { steps: 8 });
+  await page.mouse.up();
+  await expect(field(page, 'X')).not.toHaveValue(startX);
+  await expect(field(page, 'Z')).toHaveValue('10');
+
+  await shape(page, 'Text').click();
+  await inspector(page).getByLabel('Text').fill('Hallo');
+  await inspector(page).getByLabel('Text').press('Enter');
+  await shape(page, 'Sphere').click();
+  await shape(page, 'Cone').click();
+  await expect(count(page)).toHaveText('4 objects');
+  await page.screenshot({ path: 'test-results/shapes.png' });
+
+  const download = page.waitForEvent('download');
+  await page.getByLabel('Export', { exact: true }).selectOption('3mf');
+  const file = await (await download).path();
+  await page.getByTestId('file-input').setInputFiles({
+    name: 'again.3mf',
+    mimeType: 'model/3mf',
+    buffer: await readFile(file),
+  });
+  // Only the selected cone was exported, so one object comes back.
+  await expect(count(page)).toHaveText('5 objects');
+  await expect(page.getByRole('status')).toHaveText('Imported 1 object(s)');
+});
+
+test('resize gizmo, ruler, workplane and projects', async ({ page }) => {
+  await shape(page, 'Box').click();
+  await page.getByRole('button', { name: 'Resize' }).click();
+  await page.getByRole('button', { name: 'Top' }).click();
+  await page.screenshot({ path: 'test-results/resize.png' });
+  await page.keyboard.press('m');
+  const box = (await page.getByTestId('viewport').boundingBox())!;
+  await page.mouse.click(box.x + box.width * 0.3, box.y + box.height * 0.3);
+  await page.mouse.click(box.x + box.width * 0.7, box.y + box.height * 0.3);
+  await expect(page.getByTestId('viewport')).toContainText('mm');
+  await page.screenshot({ path: 'test-results/ruler.png' });
+  await page.keyboard.press('Escape');
+
+  await page.getByRole('button', { name: 'Home' }).click();
+  await page.getByRole('button', { name: 'Projects' }).click();
+  await page.getByRole('button', { name: 'New design' }).click();
+  await expect(count(page)).toHaveText('0 objects');
+  await page.getByRole('button', { name: 'Projects' }).click();
+  await page.getByRole('button', { name: /1 object/ }).click();
+  await expect(count(page)).toHaveText('1 object');
+});
+
+test('resize and rotate with the gizmo, then align', async ({ page }) => {
+  await shape(page, 'Box').click();
+  await page.getByRole('button', { name: 'Top', exact: true }).click();
+  const box = (await page.getByTestId('viewport').boundingBox())!;
+  const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+  const drag = async (from: [number, number], to: [number, number]) => {
+    await page.mouse.move(x + from[0], y + from[1], { steps: 2 });
+    await page.mouse.down();
+    await page.mouse.move(x + to[0], y + to[1], { steps: 8 });
+    await page.mouse.up();
+  };
+
+  await page.getByRole('button', { name: 'Resize' }).click();
+  await drag([73, 0], [140, 0]);
+  await expect(field(page, 'Width')).not.toHaveValue('20');
+  await expect(field(page, 'Depth')).toHaveValue('20');
+  await expect(field(page, 'Z')).toHaveValue('10');
+  await page.getByRole('button', { name: 'Undo' }).click();
+  await expect(field(page, 'Width')).toHaveValue('20');
+
+  await page.getByRole('button', { name: 'Rotate' }).click();
+  await drag([48, 48], [-48, 48]);
+  // Z is the third rotation field, after the position fields.
+  await expect(field(page, 'Z', 1)).not.toHaveValue('0');
+
+  await shape(page, 'Sphere').click();
+  await page.keyboard.press('Control+a');
+  await inspector(page).getByRole('button', { name: 'Align X center' }).click();
+  await page.locator('aside').last().getByRole('heading', { name: '2 shapes' }).waitFor();
+  await page.screenshot({ path: 'test-results/aligned.png' });
+});

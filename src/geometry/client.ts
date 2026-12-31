@@ -1,0 +1,101 @@
+import type { MeshAsset, ShapeNode } from '../document/types';
+import type { MeshData } from './evaluate';
+import type { Requests, Response } from './protocol';
+
+let worker: Worker | undefined;
+let nextId = 0;
+const pending = new Map<number, { resolve(v: unknown): void; reject(e: Error): void }>();
+
+function getWorker(): Worker {
+  if (!worker) {
+    worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
+    worker.onmessage = ({ data }: MessageEvent<Response>) => {
+      const request = pending.get(data.id);
+      pending.delete(data.id);
+      if (data.error !== undefined) request?.reject(new Error(data.error));
+      else request?.resolve(data.result);
+    };
+    worker.onerror = (event) => {
+      for (const request of pending.values()) request.reject(new Error(event.message));
+      pending.clear();
+      worker = undefined;
+    };
+  }
+  return worker;
+}
+
+export function call<T extends keyof Requests>(
+  type: T,
+  params: Requests[T]['params'],
+  assets: Record<string, MeshAsset> = {},
+): Promise<Requests[T]['result']> {
+  const id = nextId++;
+  return new Promise((resolve, reject) => {
+    pending.set(id, { resolve: resolve as (v: unknown) => void, reject });
+    getWorker().postMessage({ id, type, assets, ...params });
+  });
+}
+
+/** Everything that affects a node's local geometry. Placement and colour are excluded. */
+export function shapeKey(node: ShapeNode): string {
+  const own =
+    node.kind === 'cylinder'
+      ? [node.sides]
+      : node.kind === 'cone'
+        ? [node.sides, node.topRatio]
+        : node.kind === 'text'
+          ? [node.text]
+          : node.kind === 'mesh'
+            ? [node.assetId]
+            : node.kind === 'group'
+              ? [
+                  node.op,
+                  node.naturalSize,
+                  node.children.map((c) => [shapeKey(c), c.position, c.rotation, c.hole]),
+                ]
+              : [];
+  return JSON.stringify([node.kind, node.size, own]);
+}
+
+const CACHE_LIMIT = 500;
+const cache = new Map<string, Promise<MeshData>>();
+
+function assetsFor(
+  node: ShapeNode,
+  assets: Record<string, MeshAsset>,
+  into: Record<string, MeshAsset> = {},
+): Record<string, MeshAsset> {
+  if (node.kind === 'mesh') into[node.assetId] = assets[node.assetId];
+  if (node.kind === 'group') for (const child of node.children) assetsFor(child, assets, into);
+  return into;
+}
+
+export function getMesh(node: ShapeNode, assets: Record<string, MeshAsset>): Promise<MeshData> {
+  const key = shapeKey(node);
+  let mesh = cache.get(key);
+  if (!mesh) {
+    // Imported meshes that are not watertight cannot go through the kernel; show them as-is.
+    mesh = call('mesh', { node }, assetsFor(node, assets)).catch((error) => {
+      if (node.kind === 'mesh') return scaledAsset(assets[node.assetId], node.size);
+      cache.delete(key);
+      throw error;
+    });
+    cache.set(key, mesh);
+    if (cache.size > CACHE_LIMIT) cache.delete(cache.keys().next().value!);
+  }
+  return mesh;
+}
+
+function scaledAsset(asset: MeshAsset, size: ShapeNode['size']): MeshData {
+  const min = [Infinity, Infinity, Infinity];
+  const max = [-Infinity, -Infinity, -Infinity];
+  asset.positions.forEach((v, i) => {
+    min[i % 3] = Math.min(min[i % 3], v);
+    max[i % 3] = Math.max(max[i % 3], v);
+  });
+  const positions = asset.positions.map((v, i) => {
+    const a = i % 3;
+    return (v - (min[a] + max[a]) / 2) * (size[a] / (max[a] - min[a] || 1));
+  });
+  return { positions, indices: asset.indices };
+}

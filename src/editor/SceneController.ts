@@ -1,0 +1,647 @@
+import * as THREE from 'three';
+import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
+import { toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { addShape } from '../app/actions';
+import { clean, toQuaternion, toRotation } from '../document/transform';
+import type { PrimitiveKind, ShapeNode, Vec3 } from '../document/types';
+import { getMesh, shapeKey } from '../geometry/client';
+import { mapNodes, useDocument } from '../state/documentStore';
+import { GROUND, useEditor } from '../state/editorStore';
+
+export const SHAPE_DRAG_TYPE = 'application/x-thinker-shape';
+
+const DRAG_THRESHOLD_PX = 4;
+const Z = new THREE.Vector3(0, 0, 1);
+const HOLE_COLOR = '#8b93a1';
+
+interface Entry {
+  mesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
+  edges: THREE.LineSegments;
+  key: string;
+}
+
+interface Start {
+  id: string;
+  node: ShapeNode;
+  position: THREE.Vector3;
+  quaternion: THREE.Quaternion;
+}
+
+type Gesture =
+  | { kind: 'click'; x: number; y: number }
+  | {
+      kind: 'move';
+      x: number;
+      y: number;
+      plane: THREE.Plane;
+      from: THREE.Vector3;
+      starts: Start[];
+      moved: boolean;
+    };
+
+/** Highest point of a shape's (rotated) bounding box. */
+function topOf({ node, quaternion }: Start): number {
+  const reach = node.size.reduce((sum, size, axis) => {
+    const direction = new THREE.Vector3().setComponent(axis, 1).applyQuaternion(quaternion);
+    return sum + (Math.abs(direction.z) * size) / 2;
+  }, 0);
+  return node.position[2] + reach;
+}
+
+export type View = 'home' | 'top' | 'front' | 'right' | 'fit';
+
+export class SceneController {
+  private renderer = new THREE.WebGLRenderer({ antialias: true });
+  private scene = new THREE.Scene();
+  private camera = new THREE.PerspectiveCamera(45, 1, 1, 20000);
+  private orbit: OrbitControls;
+  private gizmo: TransformControls;
+  private pivot = new THREE.Object3D();
+  private grid = new THREE.Group();
+  private ruler = new THREE.Group();
+  private rulerPoints: THREE.Vector3[] = [];
+  private rulerLabel = document.createElement('div');
+  private entries = new Map<string, Entry>();
+  private raycaster = new THREE.Raycaster();
+  private gesture?: Gesture;
+  private gizmoStarts: Start[] = [];
+  private pivotStart = new THREE.Object3D();
+  private cleanup: (() => void)[] = [];
+
+  constructor(private host: HTMLElement) {
+    this.renderer.setPixelRatio(window.devicePixelRatio);
+    this.renderer.setClearColor('#eef1f5');
+    host.appendChild(this.renderer.domElement);
+    this.rulerLabel.className =
+      'pointer-events-none absolute hidden -translate-x-1/2 -translate-y-full whitespace-pre rounded bg-slate-900/90 px-2 py-1 text-xs text-white';
+    host.appendChild(this.rulerLabel);
+
+    this.camera.up.copy(Z);
+    const sun = new THREE.DirectionalLight('#ffffff', 1.6);
+    sun.position.set(0.4, -0.6, 1);
+    const fill = new THREE.DirectionalLight('#ffffff', 0.5);
+    fill.position.set(-0.7, 0.5, 0.2);
+    this.scene.add(new THREE.HemisphereLight('#ffffff', '#8a8f98', 1.4), sun, fill);
+
+    this.buildGrid();
+    this.scene.add(this.grid, this.ruler, this.pivot);
+
+    // Registered before the controls so it can claim presses on shapes first.
+    this.listen(this.renderer.domElement, 'pointerdown', this.onPointerDown);
+
+    this.orbit = new OrbitControls(this.camera, this.renderer.domElement);
+    this.orbit.mouseButtons = {
+      LEFT: THREE.MOUSE.ROTATE,
+      MIDDLE: THREE.MOUSE.PAN,
+      RIGHT: THREE.MOUSE.ROTATE,
+    };
+
+    this.gizmo = new TransformControls(this.camera, this.renderer.domElement);
+    this.gizmo.size = 0.75;
+    this.scene.add(this.gizmo.getHelper());
+    this.gizmo.addEventListener('mouseDown', this.onGizmoStart);
+    this.gizmo.addEventListener('objectChange', this.onGizmoChange);
+    this.gizmo.addEventListener('mouseUp', this.onGizmoEnd);
+
+    this.listen(this.renderer.domElement, 'pointermove', this.onPointerMove);
+    this.listen(window, 'pointerup', this.onPointerUp);
+    this.listen(host, 'dragover', (e: DragEvent) => {
+      if (e.dataTransfer?.types.includes(SHAPE_DRAG_TYPE)) e.preventDefault();
+    });
+    this.listen(host, 'drop', this.onDrop);
+
+    const resize = new ResizeObserver(() => {
+      const { clientWidth, clientHeight } = host;
+      this.renderer.setSize(clientWidth, clientHeight);
+      this.camera.aspect = clientWidth / Math.max(clientHeight, 1);
+      this.camera.updateProjectionMatrix();
+    });
+    resize.observe(host);
+
+    this.cleanup.push(
+      () => resize.disconnect(),
+      useDocument.subscribe(() => this.sync()),
+      useEditor.subscribe(() => this.sync()),
+    );
+
+    this.setView('home');
+    this.sync();
+    this.renderer.setAnimationLoop(() => {
+      this.renderer.render(this.scene, this.camera);
+      this.placeRulerLabel();
+    });
+  }
+
+  dispose(): void {
+    this.renderer.setAnimationLoop(null);
+    this.cleanup.forEach((f) => f());
+    for (const id of [...this.entries.keys()]) this.remove(id);
+    this.gizmo.dispose();
+    this.orbit.dispose();
+    this.renderer.dispose();
+    this.renderer.domElement.remove();
+    this.rulerLabel.remove();
+  }
+
+  setView(view: View): void {
+    const directions: Record<Exclude<View, 'fit'>, [number, number, number]> = {
+      home: [0.55, -0.75, 0.6],
+      top: [0, -0.001, 1],
+      front: [0, -1, 0],
+      right: [1, 0, 0],
+    };
+    const box = new THREE.Box3();
+    for (const { mesh } of this.entries.values()) box.expandByObject(mesh);
+    const center = box.isEmpty() ? new THREE.Vector3() : box.getCenter(new THREE.Vector3());
+    const radius = box.isEmpty() ? 60 : Math.max(box.getSize(new THREE.Vector3()).length() / 2, 50);
+    const direction =
+      view === 'fit'
+        ? this.camera.position.clone().sub(this.orbit.target)
+        : new THREE.Vector3(...directions[view]);
+    const distance = view === 'home' ? 260 : radius * 3.2;
+    const target = view === 'home' ? new THREE.Vector3() : center;
+    this.orbit.target.copy(target);
+    this.camera.position.copy(target).addScaledVector(direction.normalize(), distance);
+    this.orbit.update();
+  }
+
+  private listen(
+    target: EventTarget,
+    type: string,
+    handler: (event: never) => void,
+  ): void {
+    target.addEventListener(type, handler as EventListener);
+    this.cleanup.push(() => target.removeEventListener(type, handler as EventListener));
+  }
+
+  private buildGrid(): void {
+    const half = 100;
+    const lines = (step: number, color: string) => {
+      const points: number[] = [];
+      for (let v = -half; v <= half; v += step) {
+        points.push(v, -half, 0, v, half, 0, -half, v, 0, half, v, 0);
+      }
+      const geometry = new THREE.BufferGeometry();
+      geometry.setAttribute('position', new THREE.Float32BufferAttribute(points, 3));
+      return new THREE.LineSegments(geometry, new THREE.LineBasicMaterial({ color }));
+    };
+    const minor = lines(2, '#d5dde8');
+    const major = lines(10, '#9fb0c7');
+    minor.position.z = -0.04;
+    major.position.z = -0.02;
+    this.grid.add(minor, major);
+  }
+
+  // ---- document → scene -------------------------------------------------
+
+  private sync(): void {
+    const { doc } = useDocument.getState();
+    const { selection, workplane, mode } = useEditor.getState();
+
+    const present = new Set(doc.nodes.map((n) => n.id));
+    for (const id of [...this.entries.keys()]) if (!present.has(id)) this.remove(id);
+
+    for (const node of doc.nodes) {
+      let entry = this.entries.get(node.id);
+      if (!entry) {
+        const mesh = new THREE.Mesh(
+          new THREE.BufferGeometry(),
+          new THREE.MeshStandardMaterial({ roughness: 0.65 }),
+        );
+        mesh.userData.id = node.id;
+        const edges = new THREE.LineSegments(
+          new THREE.BufferGeometry(),
+          new THREE.LineBasicMaterial({ color: '#00a8ff' }),
+        );
+        mesh.add(edges);
+        this.scene.add(mesh);
+        entry = { mesh, edges, key: '' };
+        this.entries.set(node.id, entry);
+      }
+      const { mesh, edges } = entry;
+      mesh.position.set(...node.position);
+      mesh.quaternion.copy(toQuaternion(node.rotation));
+      mesh.scale.set(1, 1, 1);
+      mesh.material.color.set(node.hole ? HOLE_COLOR : node.color);
+      mesh.material.transparent = node.hole;
+      mesh.material.opacity = node.hole ? 0.45 : 1;
+      mesh.material.depthWrite = !node.hole;
+      edges.visible = selection.includes(node.id);
+
+      const key = shapeKey(node);
+      if (entry.key !== key) {
+        entry.key = key;
+        this.loadGeometry(node, entry, doc.assets);
+      }
+    }
+
+    const normal = new THREE.Vector3(...workplane.normal);
+    this.grid.position.set(...workplane.origin);
+    this.grid.quaternion.setFromUnitVectors(Z, normal);
+
+    if (mode !== 'ruler' && this.rulerPoints.length) this.setRuler([]);
+    this.renderer.domElement.style.cursor = mode === 'select' ? '' : 'crosshair';
+
+    // Leave the gizmo alone while the user is holding it.
+    if (!this.gizmo.dragging) this.attachGizmo();
+  }
+
+  private loadGeometry(
+    node: ShapeNode,
+    entry: Entry,
+    assets: Parameters<typeof getMesh>[1],
+  ): void {
+    const { key } = entry;
+    getMesh(node, assets).then(
+      ({ positions, indices }) => {
+        if (entry.key !== key || this.entries.get(node.id) !== entry) return;
+        const indexed = new THREE.BufferGeometry();
+        indexed.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+        indexed.setIndex(new THREE.BufferAttribute(indices, 1));
+        const geometry = toCreasedNormals(indexed, Math.PI / 6);
+        entry.mesh.geometry.dispose();
+        entry.edges.geometry.dispose();
+        entry.mesh.geometry = geometry;
+        entry.edges.geometry = new THREE.EdgesGeometry(indexed, 25);
+        indexed.dispose();
+      },
+      (error: Error) => useEditor.getState().notify(`Geometry failed: ${error.message}`),
+    );
+  }
+
+  private remove(id: string): void {
+    const entry = this.entries.get(id);
+    if (!entry) return;
+    this.scene.remove(entry.mesh);
+    entry.mesh.geometry.dispose();
+    entry.mesh.material.dispose();
+    entry.edges.geometry.dispose();
+    (entry.edges.material as THREE.Material).dispose();
+    this.entries.delete(id);
+  }
+
+  // ---- gizmo ------------------------------------------------------------
+
+  private startsFor(ids: string[]): Start[] {
+    return useDocument
+      .getState()
+      .doc.nodes.filter((n) => ids.includes(n.id))
+      .map((node) => ({
+        id: node.id,
+        node,
+        position: new THREE.Vector3(...node.position),
+        quaternion: toQuaternion(node.rotation),
+      }));
+  }
+
+  private attachGizmo(): void {
+    const { selection, tool, mode, angleSnap } = useEditor.getState();
+    const starts = this.startsFor(selection);
+    // Resizing several shapes at once would need shear for rotated ones.
+    if (!starts.length || mode !== 'select' || (tool === 'scale' && starts.length > 1)) {
+      this.gizmo.detach();
+      return;
+    }
+    if (starts.length === 1) {
+      this.pivot.position.copy(starts[0].position);
+      this.pivot.quaternion.copy(starts[0].quaternion);
+    } else {
+      const center = new THREE.Box3().setFromPoints(starts.map((s) => s.position));
+      center.getCenter(this.pivot.position);
+      this.pivot.quaternion.identity();
+    }
+    this.pivot.scale.set(1, 1, 1);
+    // Move handles sit on top of the selection so the body stays free for direct dragging.
+    if (tool === 'translate') this.pivot.position.z = Math.max(...starts.map(topOf));
+    this.gizmo.setMode(tool);
+    this.gizmo.setSpace(tool === 'scale' ? 'local' : 'world');
+    this.gizmo.setRotationSnap(angleSnap ? THREE.MathUtils.degToRad(angleSnap) : null);
+    this.gizmo.attach(this.pivot);
+  }
+
+  private onGizmoStart = (): void => {
+    this.orbit.enabled = false;
+    this.gizmoStarts = this.startsFor(useEditor.getState().selection);
+    this.pivotStart.copy(this.pivot, false);
+  };
+
+  /** The nodes as they would be if the gizmo were released now. */
+  private gizmoResult(): Map<string, Partial<ShapeNode>> {
+    const { tool, snap } = useEditor.getState();
+    const result = new Map<string, Partial<ShapeNode>>();
+    const snapped = (v: number) => clean(snap ? Math.round(v / snap) * snap : v);
+    const delta = this.pivot.position.clone().sub(this.pivotStart.position);
+    delta.set(snapped(delta.x), snapped(delta.y), snapped(delta.z));
+    const turn = this.pivot.quaternion
+      .clone()
+      .multiply(this.pivotStart.quaternion.clone().invert());
+
+    for (const { id, node, position, quaternion } of this.gizmoStarts) {
+      if (tool === 'translate') {
+        result.set(id, {
+          position: position.clone().add(delta).toArray().map(clean) as Vec3,
+        });
+      } else if (tool === 'rotate') {
+        result.set(id, {
+          position: position
+            .clone()
+            .sub(this.pivotStart.position)
+            .applyQuaternion(turn)
+            .add(this.pivotStart.position)
+            .toArray()
+            .map(clean) as Vec3,
+          rotation: toRotation(turn.clone().multiply(quaternion)),
+        });
+      } else {
+        const factors = this.pivot.scale.toArray();
+        const size = node.size.map((s, i) => {
+          const scaled = Math.abs(s * factors[i]);
+          return factors[i] === 1 ? s : Math.max(snapped(scaled), snap || 0.1);
+        }) as Vec3;
+        // Keep the underside where it is, so shapes stay resting on their surface.
+        const lift = new THREE.Vector3(0, 0, (size[2] - node.size[2]) / 2).applyQuaternion(
+          quaternion,
+        );
+        result.set(id, {
+          size,
+          position: position.clone().add(lift).toArray().map(clean) as Vec3,
+        });
+      }
+    }
+    return result;
+  }
+
+  private onGizmoChange = (): void => {
+    if (!this.gizmo.dragging) return;
+    for (const [id, patch] of this.gizmoResult()) {
+      const entry = this.entries.get(id);
+      const start = this.gizmoStarts.find((s) => s.id === id)!;
+      if (!entry) continue;
+      if (patch.position) entry.mesh.position.set(...patch.position);
+      if (patch.rotation) entry.mesh.quaternion.copy(toQuaternion(patch.rotation));
+      if (patch.size) {
+        entry.mesh.scale.set(
+          patch.size[0] / start.node.size[0],
+          patch.size[1] / start.node.size[1],
+          patch.size[2] / start.node.size[2],
+        );
+      }
+    }
+  };
+
+  private onGizmoEnd = (): void => {
+    this.orbit.enabled = true;
+    const result = this.gizmoResult();
+    const changed = this.gizmoStarts.some((s) =>
+      Object.entries(result.get(s.id) ?? {}).some(
+        ([key, value]) => String(value) !== String(s.node[key as keyof ShapeNode]),
+      ),
+    );
+    this.gizmoStarts = [];
+    if (changed) {
+      useDocument.getState().apply(
+        mapNodes([...result.keys()], (n) => ({ ...n, ...result.get(n.id) }) as ShapeNode),
+      );
+    }
+    // mouseUp fires while `dragging` is still true.
+    queueMicrotask(() => this.sync());
+  };
+
+  // ---- pointer ----------------------------------------------------------
+
+  private aim(event: { clientX: number; clientY: number }): void {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    this.raycaster.setFromCamera(
+      new THREE.Vector2(
+        ((event.clientX - rect.left) / rect.width) * 2 - 1,
+        -((event.clientY - rect.top) / rect.height) * 2 + 1,
+      ),
+      this.camera,
+    );
+  }
+
+  private hitShape(): THREE.Intersection | undefined {
+    const meshes = [...this.entries.values()].map((e) => e.mesh);
+    return this.raycaster.intersectObjects(meshes, false)[0];
+  }
+
+  private workplanePlane(): THREE.Plane {
+    const { origin, normal } = useEditor.getState().workplane;
+    return new THREE.Plane().setFromNormalAndCoplanarPoint(
+      new THREE.Vector3(...normal),
+      new THREE.Vector3(...origin),
+    );
+  }
+
+  /** The surface under the pointer: a shape face, else the workplane. */
+  private surface(): { point: THREE.Vector3; normal: THREE.Vector3; onShape: boolean } | null {
+    const hit = this.hitShape();
+    if (hit?.face) {
+      const normal = hit.face.normal.clone().transformDirection(hit.object.matrixWorld);
+      return { point: hit.point, normal, onShape: true };
+    }
+    const plane = this.workplanePlane();
+    const point = this.raycaster.ray.intersectPlane(plane, new THREE.Vector3());
+    return point ? { point, normal: plane.normal, onShape: false } : null;
+  }
+
+  private snapOnPlane(point: THREE.Vector3, normal: THREE.Vector3): THREE.Vector3 {
+    const { snap } = useEditor.getState();
+    if (!snap) return point;
+    const frame = new THREE.Quaternion().setFromUnitVectors(Z, normal);
+    const local = point.clone().applyQuaternion(frame.clone().invert());
+    local.x = Math.round(local.x / snap) * snap;
+    local.y = Math.round(local.y / snap) * snap;
+    return local.applyQuaternion(frame);
+  }
+
+  private onPointerDown = (event: PointerEvent): void => {
+    if (event.button !== 0 || this.gizmo?.axis) return;
+    const { mode, selection, toggle, select } = useEditor.getState();
+    this.aim(event);
+    const hit = this.hitShape();
+    if (mode !== 'select' || !hit) {
+      this.gesture = { kind: 'click', x: event.clientX, y: event.clientY };
+      return;
+    }
+
+    this.orbit.enabled = false;
+    const id = hit.object.userData.id as string;
+    if (event.shiftKey) {
+      toggle(id);
+      return;
+    }
+    if (!selection.includes(id)) select([id]);
+    const normal = new THREE.Vector3(...useEditor.getState().workplane.normal);
+    this.gesture = {
+      kind: 'move',
+      x: event.clientX,
+      y: event.clientY,
+      plane: new THREE.Plane().setFromNormalAndCoplanarPoint(normal, hit.point),
+      from: hit.point.clone(),
+      starts: this.startsFor(useEditor.getState().selection),
+      moved: false,
+    };
+  };
+
+  private dragDelta(
+    event: PointerEvent,
+    gesture: Extract<Gesture, { kind: 'move' }>,
+  ): THREE.Vector3 | null {
+    this.aim(event);
+    const to = this.raycaster.ray.intersectPlane(gesture.plane, new THREE.Vector3());
+    if (!to) return null;
+    return this.snapOnPlane(to.sub(gesture.from), gesture.plane.normal);
+  }
+
+  private onPointerMove = (event: PointerEvent): void => {
+    const gesture = this.gesture;
+    if (gesture?.kind !== 'move') return;
+    const travelled = Math.hypot(event.clientX - gesture.x, event.clientY - gesture.y);
+    if (!gesture.moved && travelled < DRAG_THRESHOLD_PX) return;
+    gesture.moved = true;
+    const delta = this.dragDelta(event, gesture);
+    if (!delta) return;
+    for (const start of gesture.starts) {
+      this.entries.get(start.id)?.mesh.position.copy(start.position).add(delta);
+    }
+    this.pivot.visible = false;
+    this.gizmo.detach();
+  };
+
+  private onPointerUp = (event: PointerEvent): void => {
+    const gesture = this.gesture;
+    this.gesture = undefined;
+    this.orbit.enabled = true;
+    this.pivot.visible = true;
+    if (!gesture || event.button !== 0) return;
+
+    if (gesture.kind === 'move') {
+      const delta = gesture.moved ? this.dragDelta(event, gesture) : null;
+      if (delta && delta.lengthSq() > 0) {
+        useDocument.getState().apply(
+          mapNodes(
+            gesture.starts.map((s) => s.id),
+            (n) => ({
+              ...n,
+              position: n.position.map((p, i) => clean(p + delta.getComponent(i))) as Vec3,
+            }),
+          ),
+        );
+      } else {
+        this.sync();
+      }
+      return;
+    }
+    // A press that turned into an orbit is not a click.
+    if (Math.hypot(event.clientX - gesture.x, event.clientY - gesture.y) < DRAG_THRESHOLD_PX) {
+      this.click(event);
+    }
+  };
+
+  private click(event: PointerEvent): void {
+    const editor = useEditor.getState();
+    this.aim(event);
+    if (editor.mode === 'select') {
+      if (!event.shiftKey) editor.select([]);
+    } else if (editor.mode === 'workplane') {
+      const surface = this.surface();
+      const workplane = surface?.onShape
+        ? {
+            origin: surface.point.toArray().map(clean) as Vec3,
+            normal: surface.normal.toArray().map(clean) as Vec3,
+          }
+        : GROUND;
+      editor.set({ workplane, mode: 'select' });
+    } else {
+      const point = this.rulerTarget(event);
+      if (point) {
+        this.setRuler(this.rulerPoints.length === 1 ? [this.rulerPoints[0], point] : [point]);
+      }
+    }
+  }
+
+  private onDrop = (event: DragEvent): void => {
+    const kind = event.dataTransfer?.getData(SHAPE_DRAG_TYPE) as PrimitiveKind | undefined;
+    if (!kind) return;
+    event.preventDefault();
+    this.aim(event);
+    const surface = this.surface();
+    if (!surface) return;
+    const point = surface.onShape
+      ? surface.point
+      : this.snapOnPlane(surface.point, surface.normal);
+    void addShape(kind, { point, normal: surface.normal });
+  };
+
+  // ---- ruler ------------------------------------------------------------
+
+  /** Snaps to a vertex of the clicked face when the pointer is close to one. */
+  private rulerTarget(event: PointerEvent): THREE.Vector3 | null {
+    const hit = this.hitShape();
+    if (!hit?.face) {
+      const surface = this.surface();
+      return surface ? this.snapOnPlane(surface.point, surface.normal) : null;
+    }
+    const mesh = hit.object as THREE.Mesh;
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    let best = hit.point;
+    let bestDistance = 12;
+    for (const index of [hit.face.a, hit.face.b, hit.face.c]) {
+      const vertex = new THREE.Vector3()
+        .fromBufferAttribute(mesh.geometry.getAttribute('position'), index)
+        .applyMatrix4(mesh.matrixWorld);
+      const screen = this.toScreen(vertex);
+      const distance = Math.hypot(
+        screen.x - (event.clientX - rect.left),
+        screen.y - (event.clientY - rect.top),
+      );
+      if (distance < bestDistance) {
+        best = vertex;
+        bestDistance = distance;
+      }
+    }
+    return best;
+  }
+
+  private setRuler(points: THREE.Vector3[]): void {
+    this.rulerPoints = points;
+    for (const child of [...this.ruler.children] as THREE.Line[]) {
+      child.geometry.dispose();
+      (child.material as THREE.Material).dispose();
+      this.ruler.remove(child);
+    }
+    if (!points.length) return;
+    const geometry = new THREE.BufferGeometry().setFromPoints(points);
+    const style = { color: '#d6007a', depthTest: false };
+    this.ruler.add(
+      new THREE.Points(
+        geometry,
+        new THREE.PointsMaterial({ ...style, size: 8, sizeAttenuation: false }),
+      ),
+      new THREE.Line(geometry.clone(), new THREE.LineBasicMaterial(style)),
+    );
+  }
+
+  private toScreen(point: THREE.Vector3): { x: number; y: number } {
+    const p = point.clone().project(this.camera);
+    return {
+      x: ((p.x + 1) / 2) * this.host.clientWidth,
+      y: ((1 - p.y) / 2) * this.host.clientHeight,
+    };
+  }
+
+  private placeRulerLabel(): void {
+    const [a, b] = this.rulerPoints;
+    this.rulerLabel.classList.toggle('hidden', !b);
+    if (!b) return;
+    const d = b.clone().sub(a);
+    const { x, y } = this.toScreen(a.clone().add(b).multiplyScalar(0.5));
+    this.rulerLabel.style.left = `${x}px`;
+    this.rulerLabel.style.top = `${y - 6}px`;
+    const axes = d.toArray().map((v) => Math.abs(v).toFixed(2));
+    this.rulerLabel.textContent = `${d.length().toFixed(2)} mm\nX ${axes[0]}  Y ${axes[1]}  Z ${axes[2]}`;
+  }
+}
+

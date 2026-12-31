@@ -1,0 +1,51 @@
+import { create } from 'zustand';
+import type { ShapeNode, Vec3 } from '../document/types';
+
+export type Tool = 'translate' | 'rotate' | 'scale';
+export type Mode = 'select' | 'workplane' | 'ruler';
+
+export interface Workplane {
+  origin: Vec3;
+  normal: Vec3;
+}
+
+export const GROUND: Workplane = { origin: [0, 0, 0], normal: [0, 0, 1] };
+
+interface EditorState {
+  selection: string[];
+  tool: Tool;
+  mode: Mode;
+  /** Grid snapping step in mm; 0 turns it off. */
+  snap: number;
+  /** Rotation snapping step in degrees; 0 turns it off. */
+  angleSnap: number;
+  workplane: Workplane;
+  clipboard: ShapeNode[];
+  message: string;
+  saveState: 'saved' | 'saving' | 'error';
+  select(ids: string[]): void;
+  toggle(id: string): void;
+  set(patch: Partial<EditorState>): void;
+  notify(message: string): void;
+}
+
+export const useEditor = create<EditorState>()((set) => ({
+  selection: [],
+  tool: 'translate',
+  mode: 'select',
+  snap: 1,
+  angleSnap: 15,
+  workplane: GROUND,
+  clipboard: [],
+  message: '',
+  saveState: 'saved',
+  select: (selection) => set({ selection }),
+  toggle: (id) =>
+    set((s) => ({
+      selection: s.selection.includes(id)
+        ? s.selection.filter((x) => x !== id)
+        : [...s.selection, id],
+    })),
+  set: (patch) => set(patch),
+  notify: (message) => set({ message }),
+}));
