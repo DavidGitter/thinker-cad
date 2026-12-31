@@ -1,9 +1,12 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
-import { toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { addShape } from '../app/actions';
+import {
+  BACKGROUND, createGeometry, createLights, createMaterial, styleMaterial,
+} from './appearance';
 import { AxisButtons } from './AxisButtons';
+import { ValueEditor, type Field } from './ValueEditor';
 import { boundsOf, clean, toQuaternion, toRotation } from '../document/transform';
 import type { PrimitiveKind, ShapeNode, Vec3 } from '../document/types';
 import { getMesh, shapeKey } from '../geometry/client';
@@ -14,7 +17,6 @@ export const SHAPE_DRAG_TYPE = 'application/x-thinker-shape';
 
 const DRAG_THRESHOLD_PX = 4;
 const Z = new THREE.Vector3(0, 0, 1);
-const HOLE_COLOR = '#8b93a1';
 
 interface Entry {
   mesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
@@ -33,6 +35,9 @@ type Gesture =
   | { kind: 'click'; x: number; y: number }
   | {
       kind: 'resize';
+      x: number;
+      y: number;
+      moved: boolean;
       knob: Knob;
       start: Start;
       plane: THREE.Plane;
@@ -75,6 +80,23 @@ const KNOB_SIGNS: Vec3[] = [
 /** How far the move arrows float above the shape, clear of the height knob. */
 const GIZMO_LIFT_PX = 30;
 
+/**
+ * Where the centre goes when a shape is resized from one side: the opposite side stays put.
+ * An axis whose size is unchanged does not move.
+ */
+function anchored(
+  node: ShapeNode,
+  position: THREE.Vector3,
+  quaternion: THREE.Quaternion,
+  sign: Vec3,
+  size: Vec3,
+): Vec3 {
+  const shift = new THREE.Vector3(
+    ...(size.map((s, i) => (sign[i] * (s - node.size[i])) / 2) as Vec3),
+  ).applyQuaternion(quaternion);
+  return position.clone().add(shift).toArray().map(clean) as Vec3;
+}
+
 export type View = 'home' | 'top' | 'front' | 'right' | 'fit';
 
 export class SceneController {
@@ -93,15 +115,20 @@ export class SceneController {
   private raycaster = new THREE.Raycaster();
   private gesture?: Gesture;
   private knobs: Knob[] = [];
-  private sizeLabel = document.createElement('div');
+  /** Width, depth and height written along the edges of the selected shape. */
+  private dimensions = [0, 1, 2].map(() => document.createElement('button'));
   private axisButtons: AxisButtons;
+  private valueEditor: ValueEditor;
+  /** What the value editor was opened for; it is dropped if any of this changes. */
+  private editing = '';
+  private editedDoc?: object;
   private gizmoStarts: Start[] = [];
   private pivotStart = new THREE.Object3D();
   private cleanup: (() => void)[] = [];
 
   constructor(private host: HTMLElement) {
     this.renderer.setPixelRatio(window.devicePixelRatio);
-    this.renderer.setClearColor('#eef1f5');
+    this.renderer.setClearColor(BACKGROUND);
     host.appendChild(this.renderer.domElement);
     this.rulerLabel.className =
       'pointer-events-none absolute hidden -translate-x-1/2 -translate-y-full whitespace-pre rounded bg-slate-900/90 px-2 py-1 text-xs text-white';
@@ -109,13 +136,10 @@ export class SceneController {
 
     this.buildKnobs();
     this.axisButtons = new AxisButtons(host);
+    this.valueEditor = new ValueEditor(host);
 
     this.camera.up.copy(Z);
-    const sun = new THREE.DirectionalLight('#ffffff', 1.6);
-    sun.position.set(0.4, -0.6, 1);
-    const fill = new THREE.DirectionalLight('#ffffff', 0.5);
-    fill.position.set(-0.7, 0.5, 0.2);
-    this.scene.add(new THREE.HemisphereLight('#ffffff', '#8a8f98', 1.4), sun, fill);
+    this.scene.add(...createLights());
 
     this.scene.add(this.grid, this.ruler, this.pivot);
 
@@ -165,6 +189,7 @@ export class SceneController {
       this.renderer.render(this.scene, this.camera);
       this.placeRulerLabel();
       this.placeKnobs();
+      this.placeDimensions();
       this.placeAxisButtons();
     });
   }
@@ -178,8 +203,9 @@ export class SceneController {
     this.renderer.dispose();
     this.renderer.domElement.remove();
     this.rulerLabel.remove();
-    this.sizeLabel.remove();
+    this.dimensions.forEach((label) => label.remove());
     this.axisButtons.dispose();
+    this.valueEditor.close();
     this.knobs.forEach((k) => k.element.remove());
   }
 
@@ -244,16 +270,17 @@ export class SceneController {
     const { doc } = useDocument.getState();
     const { selection, workplane, mode, snap } = useEditor.getState();
 
+    if (doc !== this.editedDoc || this.editing !== `${selection}|${mode}`) {
+      this.valueEditor.close();
+    }
+
     const present = new Set(doc.nodes.map((n) => n.id));
     for (const id of [...this.entries.keys()]) if (!present.has(id)) this.remove(id);
 
     for (const node of doc.nodes) {
       let entry = this.entries.get(node.id);
       if (!entry) {
-        const mesh = new THREE.Mesh(
-          new THREE.BufferGeometry(),
-          new THREE.MeshStandardMaterial({ roughness: 0.65 }),
-        );
+        const mesh = new THREE.Mesh(new THREE.BufferGeometry(), createMaterial());
         mesh.userData.id = node.id;
         const edges = new THREE.LineSegments(
           new THREE.BufferGeometry(),
@@ -268,10 +295,7 @@ export class SceneController {
       mesh.position.set(...node.position);
       mesh.quaternion.copy(toQuaternion(node.rotation));
       mesh.scale.set(1, 1, 1);
-      mesh.material.color.set(node.hole ? HOLE_COLOR : node.color);
-      mesh.material.transparent = node.hole;
-      mesh.material.opacity = node.hole ? 0.45 : 1;
-      mesh.material.depthWrite = !node.hole;
+      styleMaterial(mesh.material, node);
       edges.visible = selection.includes(node.id);
 
       const key = shapeKey(node);
@@ -304,15 +328,12 @@ export class SceneController {
   ): void {
     const { key } = entry;
     getMesh(node, assets).then(
-      ({ positions, indices }) => {
+      (data) => {
         if (entry.key !== key || this.entries.get(node.id) !== entry) return;
-        const indexed = new THREE.BufferGeometry();
-        indexed.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-        indexed.setIndex(new THREE.BufferAttribute(indices, 1));
-        const geometry = toCreasedNormals(indexed, Math.PI / 6);
+        const { indexed, shaded } = createGeometry(data);
         entry.mesh.geometry.dispose();
         entry.edges.geometry.dispose();
-        entry.mesh.geometry = geometry;
+        entry.mesh.geometry = shaded;
         entry.edges.geometry = new THREE.EdgesGeometry(indexed, 25);
         indexed.dispose();
       },
@@ -394,6 +415,11 @@ export class SceneController {
     const box = new THREE.Box3();
     // The geometry's own box is cached, which keeps this cheap enough to run every frame.
     for (const mesh of meshes) box.union(this.worldBox(mesh));
+    // Nothing to surround until the geometry worker has delivered the shapes.
+    if (box.isEmpty()) {
+      this.axisButtons.hide();
+      return;
+    }
     this.axisButtons.place(mode as 'mirror' | 'align', box, this.camera);
   }
 
@@ -416,11 +442,10 @@ export class SceneController {
     for (const sign of KNOB_SIGNS) {
       const element = document.createElement('div');
       const corner = sign[0] !== 0 && sign[1] !== 0;
-      const look = sign[2] > 0 ? 'bg-slate-800 border-white' : 'bg-white border-slate-800';
       // The invisible ::after margin makes the clickable area larger than the square.
-      element.className = `absolute hidden -translate-x-1/2 -translate-y-1/2 touch-none border-2 after:absolute after:-inset-0.5 ${
+      element.className = `absolute hidden -translate-x-1/2 -translate-y-1/2 touch-none rounded-full border-2 border-white bg-sky-300 shadow-md after:absolute after:-inset-0.5 ${
         corner || sign[2] > 0 ? 'size-4' : 'size-3.5'
-      } ${look} hover:!bg-sky-400`;
+      } hover:bg-sky-500`;
       element.style.cursor = sign[2] > 0 ? 'ns-resize' : 'pointer';
       element.title = `Drag to ${sign[2] > 0 ? 'change the height' : 'resize'}, Shift keeps proportions`;
       element.dataset.testid = `knob-${sign.join(',')}`;
@@ -429,9 +454,15 @@ export class SceneController {
       this.host.appendChild(element);
       this.knobs.push(knob);
     }
-    this.sizeLabel.className =
-      'pointer-events-none absolute hidden -translate-x-1/2 -translate-y-full whitespace-nowrap rounded bg-slate-900/90 px-2 py-1 text-xs text-white';
-    this.host.appendChild(this.sizeLabel);
+    this.dimensions.forEach((label, axis) => {
+      label.className =
+        'absolute hidden -translate-x-1/2 -translate-y-1/2 cursor-text select-none whitespace-nowrap rounded-full border border-sky-200 bg-white/90 px-1.5 text-[11px] leading-4 text-slate-600 hover:border-sky-500 hover:text-slate-900';
+      const name = ['width', 'depth', 'height'][axis];
+      label.dataset.testid = `dimension-${name}`;
+      label.title = `Click to type the ${name}`;
+      this.listen(label, 'click', () => this.editSize(axis));
+      this.host.appendChild(label);
+    });
   }
 
   /** The single shape that can be resized right now, if any. */
@@ -454,7 +485,6 @@ export class SceneController {
   /** Runs every frame so the knobs follow the camera and any drag in progress. */
   private placeKnobs(): void {
     const target = this.resizable();
-    this.sizeLabel.classList.add('hidden');
     for (const knob of this.knobs) {
       knob.element.classList.toggle('hidden', !target);
       if (!target) continue;
@@ -468,18 +498,75 @@ export class SceneController {
       const { x, y } = this.toScreen(point);
       knob.element.style.left = `${x}px`;
       knob.element.style.top = `${y}px`;
-
-      const gesture = this.gesture;
-      if (gesture?.kind === 'resize' && gesture.knob === knob) {
-        this.sizeLabel.classList.remove('hidden');
-        this.sizeLabel.textContent = `${gesture.size.join(' × ')} mm`;
-        this.sizeLabel.style.left = `${x}px`;
-        this.sizeLabel.style.top = `${y - 12}px`;
-      }
     }
   }
 
+  private placeDimensions(): void {
+    const { selection, mode } = useEditor.getState();
+    const node =
+      mode === 'select' && selection.length === 1
+        ? useDocument.getState().doc.nodes.find((n) => n.id === selection[0])
+        : undefined;
+    const mesh = node && this.entries.get(node.id)?.mesh;
+    if (!node || !mesh) {
+      for (const label of this.dimensions) {
+        label.classList.add('hidden');
+        label.textContent = '';
+      }
+      return;
+    }
+    mesh.updateMatrixWorld();
+    const eye = mesh.worldToLocal(this.camera.position.clone());
+    const nearX = eye.x < 0 ? -1 : 1;
+    const nearY = eye.y < 0 ? -1 : 1;
+    // For each axis, the edge running along it: the near underside ones, and a side corner.
+    const edges: Vec3[] = [
+      [0, nearY, -1],
+      [nearX, 0, -1],
+      [-nearX, nearY, 0],
+    ];
+    const size = this.gesture?.kind === 'resize' ? this.gesture.size : node.size;
+    const onScreen = (local: Vec3) =>
+      this.toScreen(
+        mesh.localToWorld(
+          new THREE.Vector3(...(local.map((v, i) => (v * node.size[i]) / 2) as Vec3)),
+        ),
+      );
+    const centre = onScreen([0, 0, 0]);
+
+    this.dimensions.forEach((label, axis) => {
+      const edge = edges[axis];
+      const from = onScreen(edge.map((v, i) => (i === axis ? -1 : v)) as Vec3);
+      const to = onScreen(edge.map((v, i) => (i === axis ? 1 : v)) as Vec3);
+      // An edge seen nearly end-on, or too short on screen, has no room for a label.
+      const along = new THREE.Vector3().setComponent(axis, 1).applyQuaternion(mesh.quaternion);
+      const view = this.camera.position
+        .clone()
+        .sub(mesh.localToWorld(new THREE.Vector3()))
+        .normalize();
+      label.classList.toggle(
+        'hidden',
+        Math.abs(along.dot(view)) > 0.98 || Math.hypot(to.x - from.x, to.y - from.y) < 8,
+      );
+      label.textContent = `${+size[axis].toFixed(2)} mm`;
+      // Straight out from the middle of the edge, leaving the same gap whichever way it runs.
+      const middle = onScreen(edge);
+      const length = Math.hypot(to.x - from.x, to.y - from.y) || 1;
+      let [outX, outY] = [(from.y - to.y) / length, (to.x - from.x) / length];
+      if (outX * (middle.x - centre.x) + outY * (middle.y - centre.y) < 0) {
+        [outX, outY] = [-outX, -outY];
+      }
+      // The underside edges have a knob in the middle to stay clear of.
+      const gap = axis === 2 ? 5 : 11;
+      const reach =
+        gap + (Math.abs(outX) * label.offsetWidth + Math.abs(outY) * label.offsetHeight) / 2;
+      label.style.left = `${middle.x + outX * reach}px`;
+      label.style.top = `${middle.y + outY * reach}px`;
+    });
+  }
+
   private onKnobDown(event: PointerEvent, knob: Knob): void {
+    this.valueEditor.commit();
     const target = this.resizable();
     if (event.button !== 0 || !target) return;
     event.preventDefault();
@@ -500,6 +587,9 @@ export class SceneController {
     this.gizmo.detach();
     this.gesture = {
       kind: 'resize',
+      x: event.clientX,
+      y: event.clientY,
+      moved: false,
       knob,
       start,
       plane,
@@ -511,6 +601,10 @@ export class SceneController {
 
   /** New size and centre for the pointer position; the opposite side stays where it is. */
   private resize(event: PointerEvent, gesture: Extract<Gesture, { kind: 'resize' }>): void {
+    // A click or double-click that wobbles must not snap the size to the grid.
+    const travelled = Math.hypot(event.clientX - gesture.x, event.clientY - gesture.y);
+    if (!gesture.moved && travelled < DRAG_THRESHOLD_PX) return;
+    gesture.moved = true;
     this.aim(event);
     const to = this.raycaster.ray.intersectPlane(gesture.plane, new THREE.Vector3());
     const entry = this.entries.get(gesture.start.id);
@@ -535,17 +629,48 @@ export class SceneController {
       // Height grows upwards, so the shape stays on its surface.
       sign[2] = 1;
     }
-    const shift = new THREE.Vector3(
-      ...(size.map((s, i) => (sign[i] * (s - node.size[i])) / 2) as Vec3),
-    ).applyQuaternion(quaternion);
-    // An axis that did not change contributes nothing, so the underside stays put.
     gesture.size = size;
-    gesture.position = position.clone().add(shift).toArray().map(clean) as Vec3;
+    gesture.position = anchored(node, position, quaternion, sign, size);
     entry.mesh.position.set(...gesture.position);
     entry.mesh.scale.set(
       size[0] / node.size[0],
       size[1] / node.size[1],
       size[2] / node.size[2],
+    );
+  }
+
+  // ---- typed values -------------------------------------------------------
+
+  private openEditor(
+    at: { x: number; y: number },
+    fields: Field[],
+    onCommit: (values: (number | undefined)[]) => void,
+  ): void {
+    const { selection, mode } = useEditor.getState();
+    this.valueEditor.open(at, fields, onCommit);
+    this.editing = `${selection}|${mode}`;
+    this.editedDoc = useDocument.getState().doc;
+  }
+
+  /** Lets one size be typed. Width and depth grow about the centre, height upwards. */
+  private editSize(axis: number): void {
+    const { selection } = useEditor.getState();
+    const [start] = this.startsFor(selection);
+    if (!start) return;
+    const { node } = start;
+    const label = this.dimensions[axis];
+    const name = ['Width', 'Depth', 'Height'][axis];
+    this.openEditor(
+      // Over the label itself.
+      { x: label.offsetLeft, y: label.offsetTop - 36 },
+      [{ label: name, value: node.size[axis] }],
+      ([value]) => {
+        if (value === undefined) return;
+        const size = [...node.size] as Vec3;
+        size[axis] = clean(Math.max(value, 0.01));
+        const position = anchored(node, start.position, start.quaternion, [0, 0, 1], size);
+        useDocument.getState().apply(mapNodes([node.id], (n) => ({ ...n, size, position })));
+      },
     );
   }
 
@@ -671,6 +796,7 @@ export class SceneController {
   }
 
   private onPointerDown = (event: PointerEvent): void => {
+    this.valueEditor.commit();
     if (event.button !== 0 || this.gizmo?.axis) return;
     const { mode, selection, toggle, select } = useEditor.getState();
     this.aim(event);

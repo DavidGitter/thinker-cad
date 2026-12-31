@@ -1,10 +1,11 @@
 import {
-  AlignStartVertical, ArrowDownToLine, Blend, ClipboardPaste, Combine, Copy, CopyPlus, Download, FlipHorizontal2, FolderOpen, Group, Layers, Move3d,
+  AlignStartVertical, ArrowDownToLine, Blend, ClipboardPaste, Combine, Copy, CopyPlus, Download, FlipHorizontal2, Group, Layers, Move3d,
   Redo2, Rotate3d, Ruler, Save, SquareDashedBottom, SquaresSubtract, Trash2, Undo2,
   Ungroup, Upload, type LucideIcon,
 } from 'lucide-react';
 import { useRef } from 'react';
 import * as actions from '../app/actions';
+import { showWorkspaces } from '../app/routes';
 import type { ExportFormat } from '../geometry/exporters';
 import { IMPORT_EXTENSIONS } from '../geometry/importers';
 import { useDocument } from '../state/documentStore';
@@ -33,7 +34,7 @@ function Tool({ icon: Icon, label, onClick, disabled, active }: {
 
 const Divider = () => <span className="mx-1 h-6 w-px bg-slate-200" />;
 
-export function Toolbar({ onShowProjects }: { onShowProjects(): void }) {
+export function Toolbar() {
   const file = useRef<HTMLInputElement>(null);
   const { name, rename, undo, redo, past, future, doc } = useDocument();
   const { selection, clipboard, tool, mode, set } = useEditor();
@@ -42,14 +43,19 @@ export function Toolbar({ onShowProjects }: { onShowProjects(): void }) {
 
   return (
     <header className="flex flex-wrap items-center gap-1 border-b border-slate-200 bg-white px-3 py-2">
-      <strong className="mr-2 text-sky-600">Thinker CAD</strong>
+      <button
+        className="mr-2 cursor-pointer rounded font-bold text-sky-600 hover:text-sky-800"
+        title="All workspaces"
+        onClick={showWorkspaces}
+      >
+        Thinker CAD
+      </button>
       <input
         aria-label="Project name"
         className="input w-40"
         value={name}
         onChange={(e) => rename(e.target.value)}
       />
-      <Tool icon={FolderOpen} label="Projects" onClick={onShowProjects} />
       <Divider />
       <Tool icon={Undo2} label="Undo" disabled={!past.length} onClick={undo} />
       <Tool icon={Redo2} label="Redo" disabled={!future.length} onClick={redo} />
@@ -95,7 +101,7 @@ export function Toolbar({ onShowProjects }: { onShowProjects(): void }) {
           if (selected) void actions.openFile(selected);
         }}
       />
-      <Tool icon={Save} label="Save project file" onClick={actions.saveProjectFile} />
+      <Tool icon={Save} label="Save project file" onClick={() => actions.saveProjectFile()} />
       <label className="flex items-center gap-1">
         <Download size={18} className="text-slate-500" />
         <select

@@ -14,6 +14,8 @@ interface DocumentState {
   /** Changes sharing a key in quick succession become a single undo step. */
   lastKey?: string;
   lastTime: number;
+  /** Counts calls to `load`, to tell loading a design apart from editing it. */
+  loads: number;
   apply(change: (doc: Doc) => Doc, coalesceKey?: string): void;
   undo(): void;
   redo(): void;
@@ -35,6 +37,7 @@ export const useDocument = create<DocumentState>()((set) => ({
   past: [],
   future: [],
   lastTime: 0,
+  loads: 0,
   apply: (change, coalesceKey) =>
     set((state) => {
       const doc = change(state.doc);
@@ -75,14 +78,15 @@ export const useDocument = create<DocumentState>()((set) => ({
         : s,
     ),
   load: (project) =>
-    set({
+    set(({ loads }) => ({
+      loads: loads + 1,
       projectId: project.id,
       name: project.name,
       doc: project.doc,
       past: [],
       future: [],
       lastKey: undefined,
-    }),
+    })),
   rename: (name) => set({ name }),
 }));
 

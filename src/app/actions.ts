@@ -3,13 +3,14 @@ import { createPrimitive, newId } from '../document/factory';
 import { alignOffsets, cloneNode, mirrorNode, ungroup, type AlignMode } from '../document/operations';
 import { deserialize, serialize } from '../document/serializer';
 import { boundsOf, clean, nodeMatrix, toRotation } from '../document/transform';
-import type { GroupOp, PrimitiveKind, ShapeNode, Vec3 } from '../document/types';
+import type { GroupOp, PrimitiveKind, Project, ShapeNode, Vec3 } from '../document/types';
 import { call, getMesh } from '../geometry/client';
 import { exporters, type ExportFormat, type ExportObject } from '../geometry/exporters';
 import { importMeshes } from '../geometry/importers';
 import { mapNodes, newProject, useDocument } from '../state/documentStore';
 import { useEditor } from '../state/editorStore';
-import { openProject } from '../storage/session';
+import { saveProject } from '../storage/projectDatabase';
+import { showWorkspace } from './routes';
 
 const doc = () => useDocument.getState().doc;
 const apply = (...args: Parameters<ReturnType<typeof useDocument.getState>['apply']>) =>
@@ -265,8 +266,8 @@ function download(filename: string, data: Uint8Array | string): void {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-const fileName = (extension: string) =>
-  `${useDocument.getState().name.replace(/[^\p{L}\p{N}_-]+/gu, '_') || 'design'}.${extension}`;
+const fileName = (extension: string, name = useDocument.getState().name) =>
+  `${name.replace(/[^\p{L}\p{N}_-]+/gu, '_') || 'design'}.${extension}`;
 
 /** Exports the selection, or everything if nothing is selected. Holes are never exported. */
 export function exportAs(format: ExportFormat) {
@@ -291,16 +292,18 @@ export function exportAs(format: ExportFormat) {
   });
 }
 
-export function saveProjectFile(): void {
-  const { name, doc } = useDocument.getState();
-  download(fileName('tcad.json'), serialize(name, doc));
+/** Downloads a workspace as a JSON file that can be opened again here or elsewhere. */
+export function saveProjectFile({ name, doc }: Pick<Project, 'name' | 'doc'> = useDocument.getState()) {
+  download(fileName('tcad.json', name), serialize(name, doc));
 }
 
 export function openFile(file: File) {
   return guard(`Opening ${file.name}`, async () => {
     if (file.name.toLowerCase().endsWith('.json')) {
       const { name, doc } = deserialize(await file.text());
-      await openProject({ ...newProject(name), doc });
+      const project = { ...newProject(name), doc };
+      await saveProject(project);
+      showWorkspace(project.id);
       return;
     }
     const meshes = importMeshes(file.name, new Uint8Array(await file.arrayBuffer()));

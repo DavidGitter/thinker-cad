@@ -5,7 +5,6 @@ import type { AlignMode } from '../document/operations';
 type Axis = 0 | 1 | 2;
 
 const AXIS_NAMES = ['X', 'Y', 'Z'];
-const COLORS = ['#e5484d', '#30a46c', '#2e8fe0'];
 const DOUBLE_ARROW =
   '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h18M8 7l-5 5 5 5M16 7l5 5-5 5"/></svg>';
 const ALIGN_MODES: AlignMode[] = ['min', 'center', 'max'];
@@ -34,12 +33,10 @@ export class AxisButtons {
     for (const axis of [0, 1, 2] as Axis[]) {
       const arrow = this.add('mirror', axis, 0, `Mirror ${AXIS_NAMES[axis]}`, () => mirror(axis));
       arrow.innerHTML = DOUBLE_ARROW;
-      arrow.className += ' flex size-9 items-center justify-center rounded-full border-2 bg-white shadow';
-      arrow.style.borderColor = arrow.style.color = COLORS[axis];
+      arrow.className += ' flex size-9 items-center justify-center rounded-full border-2 border-white bg-sky-300 text-sky-900 shadow-md hover:bg-sky-500';
       ALIGN_MODES.forEach((mode, i) => {
         const dot = this.add('align', axis, i - 1, ALIGN_TITLES[axis][i], () => align(axis, mode));
-        dot.className += ' size-5 rounded-full border-2 border-white shadow after:absolute after:-inset-1 hover:!bg-slate-900';
-        dot.style.background = COLORS[axis];
+        dot.className += ' size-5 rounded-full border-2 border-white bg-sky-300 shadow-md after:absolute after:-inset-1 hover:bg-sky-500';
       });
     }
   }

@@ -22,12 +22,15 @@ npm run test:e2e   # browser tests
 - Move and rotate (gizmo, direct dragging, or exact numbers), grid and angle snapping
 - Resize knobs on a selected shape: underside corners and edges for width and depth, top for
   height; hold Shift to keep proportions
+- Size labels along the edges of a selected shape; click one to type a new value
 - Place the selection on the ground
 - Solid / hole, group / ungroup, union, subtract, intersect
 - Mirror mode: an arrow per axis flips the selection
 - Align mode: three dots per axis line shapes up by their start, middle or end
 - Duplicate, copy / paste, workplane on any face, ruler
-- Undo / redo, autosave, multiple projects, `.tcad.json` project files
+- Start page with a preview of every workspace: create, rename, delete, share as a JSON file
+- The Thinker CAD logo leads back to the start page
+- Undo / redo, autosave, `.tcad.json` project files
 - Import and export STL, OBJ, 3MF, GLB (millimetres, Z up; GLB is converted to metres, Y up)
 
 ## Controls

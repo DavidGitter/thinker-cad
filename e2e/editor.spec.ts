@@ -8,6 +8,8 @@ test.beforeEach(async ({ page }) => {
   page.on('pageerror', (e) => errors.push(e.message));
   page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
   await page.goto('/');
+  await page.getByRole('button', { name: 'New workspace' }).click();
+  await expect(count(page)).toHaveText('0 objects');
 });
 
 test.afterEach(() => expect(errors).toEqual([]));
@@ -103,7 +105,7 @@ test('drag a shape in, move it with the mouse, and use text and import', async (
   await expect(page.getByRole('status')).toHaveText('Imported 1 object(s)');
 });
 
-test('ruler, workplane and projects', async ({ page }) => {
+test('ruler and switching workspaces', async ({ page }) => {
   await shape(page, 'Box').click();
   await page.getByRole('button', { name: 'Top' }).click();
   await page.keyboard.press('m');
@@ -115,11 +117,11 @@ test('ruler, workplane and projects', async ({ page }) => {
   await page.keyboard.press('Escape');
 
   await page.getByRole('button', { name: 'Home' }).click();
-  await page.getByRole('button', { name: 'Projects' }).click();
-  await page.getByRole('button', { name: 'New design' }).click();
+  await page.getByRole('button', { name: 'Thinker CAD' }).click();
+  await page.getByRole('button', { name: 'New workspace' }).click();
   await expect(count(page)).toHaveText('0 objects');
-  await page.getByRole('button', { name: 'Projects' }).click();
-  await page.getByRole('button', { name: /1 object/ }).click();
+  await page.goBack();
+  await page.getByRole('listitem').filter({ hasText: '1 object' }).getByRole('button', { name: /^Open/ }).click();
   await expect(count(page)).toHaveText('1 object');
 });
 
@@ -215,6 +217,7 @@ test('mirror mode flips the selection with an arrow per axis', async ({ page }) 
   await setField(page, 'X', 30, 1);
   await page.getByRole('button', { name: 'Mirror', exact: true }).click();
   await expect(page.getByRole('button', { name: /^Mirror [XYZ]$/ })).toHaveCount(3);
+  await expect(page.getByTestId('save-state')).toHaveText('Saved');
   await page.screenshot({ path: 'test-results/mirror.png' });
 
   // Mirroring a box tilted about X in Y or Z reverses the tilt.
@@ -266,4 +269,109 @@ test('align mode lines shapes up on every axis', async ({ page }) => {
     const [a, b] = await edge(axis, side);
     expect(a).toBeCloseTo(b, 3);
   }
+});
+
+test('the start page previews, renames and deletes workspaces', async ({ page }) => {
+  await shape(page, 'Box').click();
+  await shape(page, 'Sphere').click();
+  // Leave at once: the change still waiting for autosave must not be lost.
+  await page.getByRole('button', { name: 'Thinker CAD' }).click();
+  const card = page.getByRole('listitem');
+  await expect(card).toContainText('2 objects');
+  await expect(card.getByRole('img', { name: /^Preview of/ })).toBeVisible();
+
+  await card.getByRole('button', { name: /^Rename/ }).click();
+  await page.getByLabel('Workspace name').fill('Robot');
+  await page.getByLabel('Workspace name').press('Enter');
+  await expect(card.getByRole('heading')).toHaveText('Robot');
+
+  // Sharing downloads the workspace in a form the editor can open again.
+  const download = page.waitForEvent('download');
+  await card.getByRole('button', { name: 'Share Robot' }).click();
+  const shared = await download;
+  expect(shared.suggestedFilename()).toBe('Robot.tcad.json');
+  const json = JSON.parse(await readFile(await shared.path(), 'utf8'));
+  expect([json.format, json.name, json.nodes.length]).toEqual(['thinker-cad', 'Robot', 2]);
+
+  await page.getByRole('button', { name: 'New workspace' }).click();
+  await expect(count(page)).toHaveText('0 objects');
+  await page.getByRole('button', { name: 'Thinker CAD' }).click();
+  await expect(card).toHaveCount(2);
+  await page.reload();
+  await expect(card.getByRole('img', { name: 'Preview of Robot' })).toBeVisible();
+  await page.screenshot({ path: 'test-results/start-page.png' });
+
+  // Cancelling keeps the workspace; confirming removes it for good.
+  const remove = page.getByRole('button', { name: 'Delete Untitled design' });
+  page.once('dialog', (d) => void d.dismiss());
+  await remove.click();
+  await expect(card).toHaveCount(2);
+  page.once('dialog', (d) => void d.accept());
+  await remove.click();
+  await expect(card).toHaveCount(1);
+  await page.reload();
+  await expect(card).toHaveCount(1);
+
+  // Merely looking at a workspace, even twice in a row, does not change when it was last edited.
+  const edited = await card.locator('p').textContent();
+  await page.waitForTimeout(1100);
+  for (let visit = 0; visit < 2; visit++) {
+    await page.getByRole('button', { name: 'Open Robot' }).click();
+    await expect(count(page)).toHaveText('2 objects');
+    await expect(page.getByLabel('Project name')).toHaveValue('Robot');
+    await page.waitForTimeout(700);
+    await page.getByRole('button', { name: 'Thinker CAD' }).click();
+    await expect(card.locator('p')).toHaveText(edited!);
+  }
+});
+
+test('clicking a size label lets you type the value', async ({ page }) => {
+  await shape(page, 'Box').click();
+  await expect(page.getByTestId('save-state')).toHaveText('Saved');
+  const label = (name: string) => page.getByTestId(`dimension-${name}`);
+  const typed = (name: string) => page.getByTestId('viewport').getByRole('textbox', { name });
+
+  // Width grows about the centre.
+  await label('width').click();
+  await typed('Width').fill('30');
+  await typed('Width').press('Enter');
+  await expect(field(page, 'Width')).toHaveValue('30');
+  await expect(field(page, 'X')).toHaveValue('0');
+
+  // Escape changes nothing.
+  await label('depth').click();
+  await typed('Depth').fill('99');
+  await typed('Depth').press('Escape');
+  await expect(typed('Depth')).toBeHidden();
+  await expect(field(page, 'Depth')).toHaveValue('20');
+
+  // Clicking elsewhere applies; a comma works, and the underside stays on the ground.
+  await label('height').click();
+  await typed('Height').fill('35,5');
+  await page.screenshot({ path: 'test-results/typing.png' });
+  await page.getByTestId('object-count').click();
+  await expect(field(page, 'Height')).toHaveValue('35.5');
+  await expect(field(page, 'Z')).toHaveValue('17.75');
+
+  // Knobs are for dragging only.
+  await page.getByTestId('knob-0,0,1').dblclick();
+  await expect(typed('Height')).toBeHidden();
+});
+
+test('a selected shape shows its sizes', async ({ page }) => {
+  await shape(page, 'Box').click();
+  await setField(page, 'Width', 30);
+  await setField(page, 'Height', 12.5);
+  await expect(page.getByTestId('dimension-width')).toHaveText('30 mm');
+  await expect(page.getByTestId('dimension-depth')).toHaveText('20 mm');
+  await expect(page.getByTestId('dimension-height')).toHaveText('12.5 mm');
+  await expect(page.getByTestId('save-state')).toHaveText('Saved');
+  await page.screenshot({ path: 'test-results/dimensions.png' });
+
+  // From straight above, the height has no visible edge to sit on.
+  await page.getByRole('button', { name: 'Top', exact: true }).click();
+  await expect(page.getByTestId('dimension-height')).toBeHidden();
+  await page.keyboard.press('Escape');
+  await page.locator('body').press('Escape');
+  await expect(page.getByTestId('dimension-width')).toBeHidden();
 });

@@ -1,8 +1,8 @@
 import { pruneAssets } from '../document/serializer';
-import type { Project } from '../document/types';
-import { newProject, useDocument } from '../state/documentStore';
+import type { ShapeNode } from '../document/types';
+import { useDocument } from '../state/documentStore';
 import { GROUND, useEditor } from '../state/editorStore';
-import { listProjects, saveProject } from './projectDatabase';
+import { getProject, saveProject } from './projectDatabase';
 
 const AUTOSAVE_MS = 500;
 let timer: ReturnType<typeof setTimeout> | undefined;
@@ -25,31 +25,37 @@ export const flush = async () => {
   if (timer) await save();
 };
 
-export async function openProject(project: Project): Promise<void> {
+const usesImport = (node: ShapeNode): boolean =>
+  node.kind === 'mesh' || (node.kind === 'group' && node.children.some(usesImport));
+
+/** Loads a saved workspace into the editor. Resolves to false if it does not exist. */
+export async function loadProject(id: string): Promise<boolean> {
   await flush();
-  useEditor.getState().set({ selection: [], workplane: GROUND, mode: 'select' });
+  const project = await getProject(id);
+  if (!project) return false;
+  const editor = useEditor.getState();
+  editor.set({
+    selection: [],
+    workplane: GROUND,
+    mode: 'select',
+    message: '',
+    saveState: 'saved',
+    // Imported mesh data belongs to its workspace, so those copies cannot be pasted elsewhere.
+    clipboard: editor.clipboard.filter((n) => !usesImport(n)),
+  });
   useDocument.getState().load(project);
+  return true;
 }
 
-/** Reopens the last project and saves every later change. */
-export async function startSession(): Promise<() => void> {
-  try {
-    const [latest] = await listProjects();
-    useDocument.getState().load(latest ?? newProject());
-  } catch (error) {
-    useEditor.getState().notify(`Local storage is unavailable: ${(error as Error).message}`);
-  }
-  const unsubscribe = useDocument.subscribe((state, previous) => {
-    const switched = state.projectId !== previous.projectId;
-    if (!switched && state.doc === previous.doc && state.name === previous.name) return;
+/** Saves every later change to the loaded workspace. */
+export function startAutosave(): void {
+  useDocument.subscribe((state, previous) => {
+    // Opening a workspace is not an edit and must not change its "last edited" time.
+    if (state.loads !== previous.loads) return;
+    if (state.doc === previous.doc && state.name === previous.name) return;
     clearTimeout(timer);
     useEditor.getState().set({ saveState: 'saving' });
     timer = setTimeout(save, AUTOSAVE_MS);
   });
-  const onHide = () => void flush();
-  window.addEventListener('pagehide', onHide);
-  return () => {
-    unsubscribe();
-    window.removeEventListener('pagehide', onHide);
-  };
+  window.addEventListener('pagehide', () => void flush());
 }

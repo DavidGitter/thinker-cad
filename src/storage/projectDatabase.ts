@@ -30,6 +30,8 @@ async function run<T>(
 
 export const saveProject = (project: Project) => run('readwrite', (s) => s.put(project));
 export const deleteProject = (id: string) => run('readwrite', (s) => s.delete(id));
+export const getProject = (id: string) =>
+  run('readonly', (s) => s.get(id)) as Promise<Project | undefined>;
 export const listProjects = async (): Promise<Project[]> =>
   ((await run('readonly', (s) => s.getAll())) as Project[]).sort(
     (a, b) => b.updatedAt - a.updatedAt,
