@@ -103,11 +103,9 @@ test('drag a shape in, move it with the mouse, and use text and import', async (
   await expect(page.getByRole('status')).toHaveText('Imported 1 object(s)');
 });
 
-test('resize gizmo, ruler, workplane and projects', async ({ page }) => {
+test('ruler, workplane and projects', async ({ page }) => {
   await shape(page, 'Box').click();
-  await page.getByRole('button', { name: 'Resize' }).click();
   await page.getByRole('button', { name: 'Top' }).click();
-  await page.screenshot({ path: 'test-results/resize.png' });
   await page.keyboard.press('m');
   const box = (await page.getByTestId('viewport').boundingBox())!;
   await page.mouse.click(box.x + box.width * 0.3, box.y + box.height * 0.3);
@@ -125,7 +123,7 @@ test('resize gizmo, ruler, workplane and projects', async ({ page }) => {
   await expect(count(page)).toHaveText('1 object');
 });
 
-test('resize and rotate with the gizmo, then align', async ({ page }) => {
+test('rotate with the gizmo, then align', async ({ page }) => {
   await shape(page, 'Box').click();
   await page.getByRole('button', { name: 'Top', exact: true }).click();
   const box = (await page.getByTestId('viewport').boundingBox())!;
@@ -136,14 +134,6 @@ test('resize and rotate with the gizmo, then align', async ({ page }) => {
     await page.mouse.move(x + to[0], y + to[1], { steps: 8 });
     await page.mouse.up();
   };
-
-  await page.getByRole('button', { name: 'Resize' }).click();
-  await drag([73, 0], [140, 0]);
-  await expect(field(page, 'Width')).not.toHaveValue('20');
-  await expect(field(page, 'Depth')).toHaveValue('20');
-  await expect(field(page, 'Z')).toHaveValue('10');
-  await page.getByRole('button', { name: 'Undo' }).click();
-  await expect(field(page, 'Width')).toHaveValue('20');
 
   await page.getByRole('button', { name: 'Rotate' }).click();
   await drag([48, 48], [-48, 48]);
@@ -190,6 +180,18 @@ test('resize with the knobs and place on the ground', async ({ page }) => {
   const height = await value('Height');
   expect(height).toBeGreaterThan(20);
   expect((await value('Z')) - height / 2).toBeCloseTo(0);
+
+  // Shift scales all three sides by the same factor.
+  const before = [await value('Width'), await value('Depth'), height];
+  await page.keyboard.down('Shift');
+  await drag('0,0,1', 0, -30);
+  await page.keyboard.up('Shift');
+  const factor = (await value('Height')) / height;
+  expect(factor).toBeGreaterThan(1);
+  expect((await value('Width')) / before[0]).toBeCloseTo(factor, 3);
+  expect((await value('Depth')) / before[1]).toBeCloseTo(factor, 3);
+  await page.getByRole('button', { name: 'Undo' }).click();
+  await expect(field(page, 'Height')).toHaveValue(String(height));
 
   await setField(page, 'Z', 55);
   await page.getByRole('button', { name: 'Place on ground' }).click();

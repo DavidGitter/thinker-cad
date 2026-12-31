@@ -342,8 +342,7 @@ export class SceneController {
   private attachGizmo(): void {
     const { selection, tool, mode, angleSnap } = useEditor.getState();
     const starts = this.startsFor(selection);
-    // Resizing several shapes at once would need shear for rotated ones.
-    if (!starts.length || mode !== 'select' || (tool === 'scale' && starts.length > 1)) {
+    if (!starts.length || mode !== 'select') {
       this.gizmo.detach();
       return;
     }
@@ -355,9 +354,7 @@ export class SceneController {
       center.getCenter(this.pivot.position);
       this.pivot.quaternion.identity();
     }
-    this.pivot.scale.set(1, 1, 1);
     this.gizmo.setMode(tool);
-    this.gizmo.setSpace(tool === 'scale' ? 'local' : 'world');
     this.gizmo.setRotationSnap(angleSnap ? THREE.MathUtils.degToRad(angleSnap) : null);
     this.gizmo.attach(this.pivot);
   }
@@ -387,7 +384,7 @@ export class SceneController {
         corner ? 'size-3' : 'size-2.5'
       } ${look} hover:!bg-sky-400`;
       element.style.cursor = sign[2] > 0 ? 'ns-resize' : 'pointer';
-      element.title = sign[2] > 0 ? 'Drag to change the height' : 'Drag to resize';
+      element.title = `Drag to ${sign[2] > 0 ? 'change the height' : 'resize'}, Shift keeps proportions`;
       element.dataset.testid = `knob-${sign.join(',')}`;
       const knob = { element, sign };
       this.listen(element, 'pointerdown', (e: PointerEvent) => this.onKnobDown(e, knob));
@@ -483,15 +480,25 @@ export class SceneController {
     const { snap } = useEditor.getState();
     const { node, position, quaternion } = gesture.start;
     const moved = to.sub(gesture.from).applyQuaternion(quaternion.clone().invert());
-    const size = node.size.map((old, i) => {
+    let size = node.size.map((old, i) => {
       const sign = gesture.knob.sign[i];
       // The underside knobs only resize width and depth.
       if (!sign || (i === 2 && sign < 0)) return old;
       const wanted = old + sign * moved.getComponent(i);
       return clean(Math.max(snap ? Math.round(wanted / snap) * snap : wanted, snap || 0.1));
     }) as Vec3;
+    const sign = [...gesture.knob.sign] as Vec3;
+    if (event.shiftKey) {
+      // Keep the proportions, following whichever dragged side changed the most.
+      const factor = size
+        .map((s, i) => s / node.size[i])
+        .reduce((a, b) => (Math.abs(b - 1) > Math.abs(a - 1) ? b : a));
+      size = node.size.map((s) => clean(s * factor)) as Vec3;
+      // Height grows upwards, so the shape stays on its surface.
+      sign[2] = 1;
+    }
     const shift = new THREE.Vector3(
-      ...(size.map((s, i) => (gesture.knob.sign[i] * (s - node.size[i])) / 2) as Vec3),
+      ...(size.map((s, i) => (sign[i] * (s - node.size[i])) / 2) as Vec3),
     ).applyQuaternion(quaternion);
     // An axis that did not change contributes nothing, so the underside stays put.
     gesture.size = size;
@@ -528,12 +535,12 @@ export class SceneController {
       .clone()
       .multiply(this.pivotStart.quaternion.clone().invert());
 
-    for (const { id, node, position, quaternion } of this.gizmoStarts) {
+    for (const { id, position, quaternion } of this.gizmoStarts) {
       if (tool === 'translate') {
         result.set(id, {
           position: position.clone().add(delta).toArray().map(clean) as Vec3,
         });
-      } else if (tool === 'rotate') {
+      } else {
         result.set(id, {
           position: position
             .clone()
@@ -544,20 +551,6 @@ export class SceneController {
             .map(clean) as Vec3,
           rotation: toRotation(turn.clone().multiply(quaternion)),
         });
-      } else {
-        const factors = this.pivot.scale.toArray();
-        const size = node.size.map((s, i) => {
-          const scaled = Math.abs(s * factors[i]);
-          return factors[i] === 1 ? s : Math.max(snapped(scaled), snap || 0.1);
-        }) as Vec3;
-        // Keep the underside where it is, so shapes stay resting on their surface.
-        const lift = new THREE.Vector3(0, 0, (size[2] - node.size[2]) / 2).applyQuaternion(
-          quaternion,
-        );
-        result.set(id, {
-          size,
-          position: position.clone().add(lift).toArray().map(clean) as Vec3,
-        });
       }
     }
     return result;
@@ -567,17 +560,9 @@ export class SceneController {
     if (!this.gizmo.dragging) return;
     for (const [id, patch] of this.gizmoResult()) {
       const entry = this.entries.get(id);
-      const start = this.gizmoStarts.find((s) => s.id === id)!;
       if (!entry) continue;
       if (patch.position) entry.mesh.position.set(...patch.position);
       if (patch.rotation) entry.mesh.quaternion.copy(toQuaternion(patch.rotation));
-      if (patch.size) {
-        entry.mesh.scale.set(
-          patch.size[0] / start.node.size[0],
-          patch.size[1] / start.node.size[1],
-          patch.size[2] / start.node.size[2],
-        );
-      }
     }
   };
 

@@ -19,8 +19,9 @@ npm run test:e2e   # browser tests
 ## Features
 
 - Box, cylinder, sphere, cone and text; click or drag onto the scene
-- Move, rotate, resize (gizmo, direct dragging, or exact numbers), grid and angle snapping
-- Resize knobs on a selected shape: underside corners and edges for width and depth, top for height
+- Move and rotate (gizmo, direct dragging, or exact numbers), grid and angle snapping
+- Resize knobs on a selected shape: underside corners and edges for width and depth, top for
+  height; hold Shift to keep proportions
 - Place the selection on the ground
 - Solid / hole, group / ungroup, union, subtract, intersect
 - Align, duplicate, copy / paste, workplane on any face, ruler
@@ -34,7 +35,7 @@ npm run test:e2e   # browser tests
 | Drag empty space / right-drag | Orbit |
 | Middle-drag, wheel | Pan, zoom |
 | Shift+click | Add to selection |
-| T, R, S | Move, rotate, resize |
+| T, R | Move, rotate |
 | W, M, H | Workplane, ruler, toggle hole |
 | D | Place on ground |
 | Arrows (Alt: up/down, Shift: x10) | Nudge |
@@ -58,7 +59,7 @@ src/storage     IndexedDB and autosave
 - The geometry kernel is [Manifold](https://github.com/elalish/manifold) (mesh based). There is no
   STEP export, fillet or chamfer; those would need something like OpenCascade.js behind the worker.
 - Imported meshes that are not watertight can be placed and exported but not grouped.
-- Only a single shape can be resized with the gizmo at a time.
+- Only a single shape can be resized at a time.
 - Ungrouping a group that was stretched unevenly approximates children rotated at odd angles.
 - A multi-colour group takes a single colour.
 - No desktop (Tauri) packaging yet.
