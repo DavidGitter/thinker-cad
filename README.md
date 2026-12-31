@@ -18,7 +18,8 @@ npm run test:e2e   # browser tests
 
 ## Features
 
-- Box, cylinder, sphere, cone and text; click or drag onto the scene
+- Box, cylinder, sphere, cone, ring and text; click or drag onto the scene
+- Sliders with editable numbers for ring radius, wall and resolution, sides, and edge bevel
 - Move and rotate (gizmo, direct dragging, or exact numbers), grid and angle snapping
 - Resize knobs on a selected shape: underside corners and edges for width and depth, top for
   height; hold Shift to keep proportions
@@ -66,6 +67,8 @@ src/storage     IndexedDB and autosave
   STEP export, fillet or chamfer; those would need something like OpenCascade.js behind the worker.
 - Imported meshes that are not watertight can be placed and exported but not grouped.
 - Only a single shape can be resized at a time.
+- Bevels on text, groups and imported models take seconds to compute, only round outward edges,
+  and can remove parts thinner than twice the bevel.
 - Ungrouping a group that was stretched unevenly approximates children rotated at odd angles.
 - A multi-colour group takes a single colour.
 - No desktop (Tauri) packaging yet.

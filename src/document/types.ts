@@ -1,6 +1,6 @@
 export type Vec3 = [number, number, number];
 
-export type PrimitiveKind = 'box' | 'cylinder' | 'sphere' | 'cone' | 'text';
+export type PrimitiveKind = 'box' | 'cylinder' | 'sphere' | 'cone' | 'ring' | 'text';
 
 export type GroupOp = 'group' | 'union' | 'subtract' | 'intersect';
 
@@ -20,6 +20,10 @@ interface NodeBase {
   size: Vec3;
   /** Which of the shape's own axes are flipped. Applied before rotation. */
   mirror?: [boolean, boolean, boolean];
+  /** Radius by which edges are rounded off (mm). */
+  bevel?: number;
+  /** Facets across a bevelled edge: 1 is a flat chamfer, more is rounder. */
+  bevelSteps?: number;
 }
 
 export type ShapeNode = NodeBase &
@@ -28,6 +32,8 @@ export type ShapeNode = NodeBase &
     | { kind: 'sphere' }
     | { kind: 'cylinder'; sides: number }
     | { kind: 'cone'; sides: number; topRatio: number }
+    /** A short tube. Its outer radius is half the width; the wall keeps its thickness in mm. */
+    | { kind: 'ring'; sides: number; thickness: number }
     | { kind: 'text'; text: string }
     | { kind: 'mesh'; assetId: string }
     | {

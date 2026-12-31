@@ -1,10 +1,10 @@
-import { Box, Circle, Cone, Cylinder, Type } from 'lucide-react';
+import { Box, Circle, Cone, Cylinder, Torus, Type } from 'lucide-react';
 import { addShape } from '../app/actions';
 import { PRIMITIVES } from '../document/factory';
 import type { PrimitiveKind } from '../document/types';
 import { SHAPE_DRAG_TYPE } from '../editor/SceneController';
 
-const ICONS = { box: Box, cylinder: Cylinder, sphere: Circle, cone: Cone, text: Type };
+const ICONS = { box: Box, cylinder: Cylinder, sphere: Circle, cone: Cone, ring: Torus, text: Type };
 
 export function ShapeLibrary() {
   return (

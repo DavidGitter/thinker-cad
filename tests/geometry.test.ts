@@ -140,3 +140,66 @@ describe('mirroring', () => {
     ungroup(node).forEach((child, i) => expectSamePoints(corners(child), expected[i]));
   });
 });
+
+describe('ring and bevels', () => {
+  const ring = (patch: object = {}): ShapeNode => ({
+    ...(createPrimitive('ring') as Extract<ShapeNode, { kind: 'ring' }>),
+    ...patch,
+  });
+  const expectSize = (node: ShapeNode) =>
+    sizeOf(node).forEach((s, i) => expect(s).toBeCloseTo(node.size[i], 2));
+
+  it('builds a ring with the stated radius, wall and resolution', () => {
+    expectSize(ring());
+    expect(volume(ring({ sides: 256 }))).toBeCloseTo(Math.PI * (10 ** 2 - 7 ** 2) * 5, -1);
+    // A square "ring": two squares standing on their corners.
+    expect(volume(ring({ sides: 4 }))).toBeCloseTo(2 * (10 ** 2 - 7 ** 2) * 5, 2);
+  });
+
+  it('keeps the wall thickness when the ring is made wider', () => {
+    const wide = ring({ size: [40, 40, 5], sides: 256 });
+    expect(volume(wide)).toBeCloseTo(Math.PI * (20 ** 2 - 17 ** 2) * 5, -1);
+  });
+
+  it('trims a cone rather than inflating it', () => {
+    const cone = { ...createPrimitive('cone'), size: [20, 20, 10] as Vec3 };
+    const chamfered = { ...cone, bevel: 1, bevelSteps: 1 };
+    expect(volume(chamfered)).toBeLessThan(volume(cone));
+    sizeOf(chamfered).forEach((s, i) => expect(s).toBeLessThanOrEqual(cone.size[i]));
+  });
+
+  it.each(['box', 'cylinder', 'ring'] as const)(
+    'bevels a %s without changing its size',
+    (kind) => {
+      const node = { ...createPrimitive(kind), size: [20, 20, 10] as Vec3 };
+      const chamfered = { ...node, bevel: 1, bevelSteps: 1 };
+      const rounded = { ...node, bevel: 1, bevelSteps: 6 };
+      expect(volume(chamfered)).toBeLessThan(volume(rounded));
+      expect(volume(rounded)).toBeLessThan(volume(node));
+      expectSize(rounded);
+    },
+  );
+
+  it('cuts exactly a flat chamfer off a box with one step', () => {
+    const cube = { ...box([10, 10, 10]), bevel: 1, bevelSteps: 1 };
+    // Far less than the sharp cube, and the corners of the faces are where expected.
+    const { positions } = buildMesh(kernel, cube);
+    for (let i = 0; i < positions.length; i += 3) {
+      const sorted = [0, 1, 2].map((a) => Math.abs(positions[i + a])).sort();
+      expect(sorted).toEqual([4, 4, 5]);
+    }
+  });
+
+  it('survives a bevel larger than the shape has room for', () => {
+    expect(volume({ ...box([4, 4, 4]), bevel: 50 })).toBeGreaterThan(0);
+    expect(volume(ring({ bevel: 50 }))).toBeGreaterThan(0);
+  });
+
+  it('rounds the edges of groups and text', () => {
+    const union = group('union', [box([10, 10, 10]), box([10, 10, 10], [5, 0, 0])]);
+    expect(volume({ ...union, bevel: 1 })).toBeLessThan(volume(union));
+    expectSize({ ...union, bevel: 1 });
+    const text = createPrimitive('text');
+    expect(volume({ ...text, bevel: 0.3 })).toBeLessThan(volume(text));
+  });
+});

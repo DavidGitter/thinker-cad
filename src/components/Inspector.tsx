@@ -1,10 +1,14 @@
 import { useState } from 'react';
 import { align, setText, updateNode, updateSelection } from '../app/actions';
+import {
+  DEFAULT_BEVEL_STEPS, hasFreeformEdges, maxBevel, maxBevelSteps,
+} from '../document/bevel';
 import type { AlignMode } from '../document/operations';
 import type { ShapeNode, Vec3 } from '../document/types';
 import { useDocument } from '../state/documentStore';
 import { useEditor } from '../state/editorStore';
 import { NumberField } from './NumberField';
+import { PropertySlider } from './PropertySlider';
 
 const SWATCHES = ['#e5484d', '#f28c28', '#f5d90a', '#30a46c', '#2e8fe0', '#8e5bd9', '#9aa4b2', '#2b2f36'];
 const AXES = ['X', 'Y', 'Z'] as const;
@@ -51,29 +55,77 @@ function TextField({ node }: { node: Extract<ShapeNode, { kind: 'text' }> }) {
 }
 
 function ShapeOptions({ node }: { node: ShapeNode }) {
-  if (node.kind === 'text') return <TextField key={node.id} node={node} />;
-  if (node.kind !== 'cylinder' && node.kind !== 'cone') return null;
+  // Changes from one drag of a slider merge into a single undo step.
+  const set = (patch: Partial<ShapeNode>) =>
+    updateNode(node.id, patch, `${node.id}-${Object.keys(patch).join()}`);
+  const bevelLimit = Math.floor(maxBevel(node) * 10) / 10;
+  const live = !hasFreeformEdges(node);
+
   return (
-    <>
-      <NumberField
-        key={`${node.id}-sides`}
-        label="Sides"
-        min={3}
-        max={256}
-        value={node.sides}
-        onCommit={(v) => updateNode(node.id, { sides: Math.round(v) })}
-      />
+    <div key={node.id} className="space-y-1">
+      {node.kind === 'text' && <TextField node={node} />}
+      {node.kind === 'ring' && (
+        <>
+          <PropertySlider
+            label="Radius"
+            min={1}
+            max={Math.max(100, node.size[0] / 2)}
+            step={0.5}
+            value={node.size[0] / 2}
+            onCommit={(r) => set({ size: [2 * r, 2 * r, node.size[2]] })}
+          />
+          <PropertySlider
+            label="Wall"
+            min={0.1}
+            max={Math.floor((Math.min(node.size[0], node.size[1]) / 2 - 0.01) * 10) / 10}
+            step={0.1}
+            value={node.thickness}
+            onCommit={(thickness) => set({ thickness })}
+          />
+        </>
+      )}
+      {(node.kind === 'cylinder' || node.kind === 'cone' || node.kind === 'ring') && (
+        <PropertySlider
+          label={node.kind === 'ring' ? 'Resolution' : 'Sides'}
+          min={3}
+          max={256}
+          value={node.sides}
+          onCommit={(sides) => set({ sides })}
+        />
+      )}
       {node.kind === 'cone' && (
-        <NumberField
-          key={`${node.id}-top`}
+        <PropertySlider
           label="Top %"
           min={0}
           max={100}
-          value={Math.round(node.topRatio * 100)}
-          onCommit={(v) => updateNode(node.id, { topRatio: v / 100 })}
+          value={node.topRatio * 100}
+          onCommit={(v) => set({ topRatio: v / 100 })}
         />
       )}
-    </>
+      {node.kind !== 'sphere' && (
+        <>
+          <PropertySlider
+            label="Bevel"
+            min={0}
+            max={bevelLimit}
+            step={0.1}
+            live={live}
+            value={Math.min(node.bevel ?? 0, bevelLimit)}
+            onCommit={(bevel) => set({ bevel })}
+          />
+          {!!node.bevel && (
+            <PropertySlider
+              label="Roundness"
+              min={1}
+              max={maxBevelSteps(node)}
+              live={live}
+              value={Math.min(node.bevelSteps ?? DEFAULT_BEVEL_STEPS, maxBevelSteps(node))}
+              onCommit={(bevelSteps) => set({ bevelSteps })}
+            />
+          )}
+        </>
+      )}
+    </div>
   );
 }
 

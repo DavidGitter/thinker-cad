@@ -7,6 +7,7 @@ export const PRIMITIVES: Record<PrimitiveKind, { label: string; color: string; s
   cylinder: { label: 'Cylinder', color: '#f28c28', size: [20, 20, 20] },
   sphere: { label: 'Sphere', color: '#2e8fe0', size: [20, 20, 20] },
   cone: { label: 'Cone', color: '#8e5bd9', size: [20, 20, 20] },
+  ring: { label: 'Ring', color: '#d6409f', size: [20, 20, 5] },
   // Width is replaced by the measured width of the text.
   text: { label: 'Text', color: '#30a46c', size: [40, 10, 4] },
 };
@@ -27,6 +28,8 @@ export function createPrimitive(kind: PrimitiveKind, position: Vec3 = [0, 0, 10]
       return { ...base, kind, sides: 64 };
     case 'cone':
       return { ...base, kind, sides: 64, topRatio: 0 };
+    case 'ring':
+      return { ...base, kind, sides: 64, thickness: 3 };
     case 'text':
       return { ...base, kind, text: 'TEXT' };
     default:

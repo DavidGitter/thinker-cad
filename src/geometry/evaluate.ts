@@ -1,8 +1,12 @@
 import type { Manifold, ManifoldToplevel } from 'manifold-3d';
 import type { Font } from 'opentype.js';
 import { Vector3 } from 'three';
+import {
+  DEFAULT_BEVEL_STEPS, hasFreeformEdges, maxBevel, maxBevelSteps,
+} from '../document/bevel';
 import { nodeMatrix } from '../document/transform';
 import type { GroupOp, MeshAsset, ShapeNode, Vec3 } from '../document/types';
+import { bevelledBox, bevelledRevolve, roundEdges } from './primitives/bevelled';
 import { textContours } from './primitives/text';
 
 export interface Kernel {
@@ -17,7 +21,7 @@ export interface MeshData {
 }
 
 /** Tracks WASM objects so they can all be freed after an evaluation. */
-type Track = <T extends { delete(): void }>(object: T) => T;
+export type Track = <T extends { delete(): void }>(object: T) => T;
 
 export function withScope<R>(run: (track: Track) => R): R {
   const objects: { delete(): void }[] = [];
@@ -41,9 +45,12 @@ export function meshToManifold(wasm: ManifoldToplevel, asset: MeshAsset): Manifo
   return new wasm.Manifold(mesh);
 }
 
-/** Builds a shape with any size and then stretches it to exactly `size`, centred. */
-function fit(shape: Manifold, size: Vec3, track: Track): Manifold {
-  const { min, max } = shape.boundingBox();
+/**
+ * Builds a shape with any size and then stretches it to exactly `size`, centred. The stretch is
+ * measured on `reference`, so trimming a shape's tips does not inflate the rest of it.
+ */
+function fit(shape: Manifold, size: Vec3, track: Track, reference = shape): Manifold {
+  const { min, max } = reference.boundingBox();
   const centred = track(
     shape.translate([-(min[0] + max[0]) / 2, -(min[1] + max[1]) / 2, -(min[2] + max[2]) / 2]),
   );
@@ -90,26 +97,65 @@ const emptyMesh = (wasm: ManifoldToplevel) =>
 
 /** The shape in its own coordinates: centred on the origin, without position or rotation. */
 export function evaluate(kernel: Kernel, node: ShapeNode, track: Track): Manifold {
-  const shape = unmirrored(kernel, node, track);
+  let shape = unmirrored(kernel, node, track);
+  const { bevel, steps } = bevelOf(node);
+  if (bevel > 0 && hasFreeformEdges(node)) {
+    shape = roundEdges(kernel.wasm, shape, bevel, steps, track);
+  }
   if (!node.mirror?.some(Boolean)) return shape;
   return track(shape.scale(node.mirror.map((flip) => (flip ? -1 : 1)) as Vec3));
+}
+
+/** The bevel as it can actually be applied, whatever is stored. */
+function bevelOf(node: ShapeNode): { bevel: number; steps: number } {
+  return {
+    bevel: Math.min(node.bevel ?? 0, maxBevel(node)),
+    steps: Math.min(node.bevelSteps ?? DEFAULT_BEVEL_STEPS, maxBevelSteps(node)),
+  };
+}
+
+/** Cylinders, cones and rings: built round at the node's width, then stretched to its depth. */
+function revolved(
+  kernel: Kernel,
+  node: Extract<ShapeNode, { kind: 'cylinder' | 'cone' | 'ring' }>,
+  { bevel, steps }: { bevel: number; steps: number },
+  track: Track,
+): Manifold {
+  const [width, depth, height] = node.size;
+  const outer = width / 2;
+  const low = -height / 2;
+  const high = height / 2;
+  let outline: [number, number][];
+  if (node.kind === 'ring') {
+    const inner = outer - Math.min(node.thickness, Math.min(width, depth) / 2 - 0.01);
+    outline = [[inner, low], [outer, low], [outer, high], [inner, high]];
+  } else {
+    const top = outer * (node.kind === 'cone' ? node.topRatio : 1);
+    outline = [[-outer, low], [outer, low], [top, high], [-top, high]];
+  }
+  return bevelledRevolve(kernel.wasm, outline, bevel, steps, node.sides, track);
 }
 
 function unmirrored(kernel: Kernel, node: ShapeNode, track: Track): Manifold {
   const { Manifold } = kernel.wasm;
   switch (node.kind) {
-    case 'box':
-      return track(Manifold.cube(node.size, true));
+    case 'box': {
+      const { bevel, steps } = bevelOf(node);
+      return bevel > 0
+        ? bevelledBox(kernel.wasm, node.size, bevel, steps, track)
+        : track(Manifold.cube(node.size, true));
+    }
     case 'sphere':
       return fit(track(Manifold.sphere(1, 64)), node.size, track);
     case 'cylinder':
-      return fit(track(Manifold.cylinder(1, 1, 1, node.sides, true)), node.size, track);
     case 'cone':
-      return fit(
-        track(Manifold.cylinder(1, 1, node.topRatio, node.sides, true)),
-        node.size,
-        track,
-      );
+    case 'ring':
+    {
+      const bevel = bevelOf(node);
+      const sharp = revolved(kernel, node, { bevel: 0, steps: 1 }, track);
+      const shape = bevel.bevel > 0 ? revolved(kernel, node, bevel, track) : sharp;
+      return fit(shape, node.size, track, sharp);
+    }
     case 'text':
       return fit(textShape(kernel, node.text, track), node.size, track);
     case 'mesh':

@@ -375,3 +375,37 @@ test('a selected shape shows its sizes', async ({ page }) => {
   await page.locator('body').press('Escape');
   await expect(page.getByTestId('dimension-width')).toBeHidden();
 });
+
+test('ring and bevel are set with sliders or typed numbers', async ({ page }) => {
+  await shape(page, 'Ring').click();
+  const input = (name: string) => inspector(page).getByRole('textbox', { name, exact: true });
+  const slider = (name: string) => inspector(page).getByRole('slider', { name: `${name} slider` });
+  const type = async (name: string, value: string) => {
+    await input(name).fill(value);
+    await input(name).press('Enter');
+  };
+
+  await type('Radius', '25');
+  await expect(field(page, 'Width')).toHaveValue('50');
+  await type('Wall', '8');
+  await slider('Resolution').fill('6');
+  await expect(input('Resolution')).toHaveValue('6');
+  await type('Resolution', '48');
+  await expect(slider('Resolution')).toHaveValue('48');
+
+  await type('Bevel', '1,5');
+  await expect(slider('Bevel')).toHaveValue('1.5');
+  await slider('Roundness').fill('1');
+  await expect(input('Roundness')).toHaveValue('1');
+  await expect(page.getByTestId('save-state')).toHaveText('Saved');
+  await page.screenshot({ path: 'test-results/ring.png' });
+
+  // Text goes through the slow method, which still has to arrive.
+  await shape(page, 'Text').click();
+  await type('Bevel', '0.3');
+  await expect(page.getByRole('status')).toHaveText('', { timeout: 20000 });
+  await shape(page, 'Box').click();
+  await type('Bevel', '4');
+  await expect(page.getByTestId('save-state')).toHaveText('Saved');
+  await page.screenshot({ path: 'test-results/bevel.png' });
+});

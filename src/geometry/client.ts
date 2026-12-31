@@ -43,6 +43,8 @@ export function shapeKey(node: ShapeNode): string {
       ? [node.sides]
       : node.kind === 'cone'
         ? [node.sides, node.topRatio]
+        : node.kind === 'ring'
+          ? [node.sides, node.thickness]
         : node.kind === 'text'
           ? [node.text]
           : node.kind === 'mesh'
@@ -54,7 +56,8 @@ export function shapeKey(node: ShapeNode): string {
                   node.children.map((c) => [shapeKey(c), c.position, c.rotation, c.hole]),
                 ]
               : [];
-  return JSON.stringify([node.kind, node.size, node.mirror?.map(Number), own]);
+  const bevel = node.bevel ? [node.bevel, node.bevelSteps] : 0;
+  return JSON.stringify([node.kind, node.size, node.mirror?.map(Number), bevel, own]);
 }
 
 const CACHE_LIMIT = 500;

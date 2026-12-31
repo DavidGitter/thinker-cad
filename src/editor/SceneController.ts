@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
 import { addShape } from '../app/actions';
+import { hasFreeformEdges } from '../document/bevel';
 import {
   BACKGROUND, createGeometry, createLights, createMaterial, styleMaterial,
 } from './appearance';
@@ -327,8 +328,14 @@ export class SceneController {
     assets: Parameters<typeof getMesh>[1],
   ): void {
     const { key } = entry;
+    const slow = !!node.bevel && hasFreeformEdges(node);
+    const done = () => {
+      if (slow) useEditor.getState().notify('');
+    };
+    if (slow) useEditor.getState().notify('Rounding edges, this can take a few seconds…');
     getMesh(node, assets).then(
       (data) => {
+        done();
         if (entry.key !== key || this.entries.get(node.id) !== entry) return;
         const { indexed, shaded } = createGeometry(data);
         entry.mesh.geometry.dispose();
