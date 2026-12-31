@@ -63,7 +63,8 @@ Models can be imported and exported as STL, OBJ, 3MF and GLB.
 | Input | Action |
 | --- | --- |
 | Drag empty space, middle-drag, wheel | Orbit, pan, zoom |
-| Shift+click | Select several shapes |
+| Shift+click, Shift+drag | Select several shapes, select an area |
+| Esc | Back to move, then deselect |
 | T, R | Move, rotate |
 | F, L | Mirror, align |
 | D, H | Place on ground, toggle hole |

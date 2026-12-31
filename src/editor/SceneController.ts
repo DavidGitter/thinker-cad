@@ -34,6 +34,8 @@ interface Start {
 
 type Gesture =
   | { kind: 'click'; x: number; y: number }
+  /** Shift held: a drag draws a selection rectangle, a mere click toggles the shape under it. */
+  | { kind: 'box'; x: number; y: number; id?: string; moved: boolean }
   | {
       kind: 'resize';
       x: number;
@@ -120,6 +122,7 @@ export class SceneController {
   private dimensions = [0, 1, 2].map(() => document.createElement('button'));
   private axisButtons: AxisButtons;
   private valueEditor: ValueEditor;
+  private selectionBox = document.createElement('div');
   /** What the value editor was opened for; it is dropped if any of this changes. */
   private editing = '';
   private editedDoc?: object;
@@ -134,6 +137,11 @@ export class SceneController {
     this.rulerLabel.className =
       'pointer-events-none absolute hidden -translate-x-1/2 -translate-y-full whitespace-pre rounded bg-slate-900/90 px-2 py-1 text-xs text-white';
     host.appendChild(this.rulerLabel);
+
+    this.selectionBox.className =
+      'pointer-events-none absolute hidden border border-sky-500 bg-sky-300/20';
+    this.selectionBox.dataset.testid = 'selection-box';
+    host.appendChild(this.selectionBox);
 
     this.buildKnobs();
     this.axisButtons = new AxisButtons(host);
@@ -206,6 +214,7 @@ export class SceneController {
     this.rulerLabel.remove();
     this.dimensions.forEach((label) => label.remove());
     this.axisButtons.dispose();
+    this.selectionBox.remove();
     this.valueEditor.close();
     this.knobs.forEach((k) => k.element.remove());
   }
@@ -681,7 +690,53 @@ export class SceneController {
     );
   }
 
+  // ---- area selection -----------------------------------------------------
+
+  /** The rectangle between where the drag began and the pointer, in viewport pixels. */
+  private dragArea(from: { x: number; y: number }, event: PointerEvent): THREE.Box2 {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    return new THREE.Box2().setFromPoints(
+      [from, { x: event.clientX, y: event.clientY }].map(
+        (p) => new THREE.Vector2(p.x - rect.left, p.y - rect.top),
+      ),
+    );
+  }
+
+  private drawSelectionBox(event: PointerEvent, gesture: Extract<Gesture, { kind: 'box' }>): void {
+    const travelled = Math.hypot(event.clientX - gesture.x, event.clientY - gesture.y);
+    if (!gesture.moved && travelled < DRAG_THRESHOLD_PX) return;
+    gesture.moved = true;
+    const { min, max } = this.dragArea(gesture, event);
+    Object.assign(this.selectionBox.style, {
+      left: `${min.x}px`,
+      top: `${min.y}px`,
+      width: `${max.x - min.x}px`,
+      height: `${max.y - min.y}px`,
+    });
+    this.selectionBox.classList.remove('hidden');
+  }
+
+  /** Adds every shape the rectangle touches, going by the shape's outline box on screen. */
+  private selectArea(from: { x: number; y: number }, event: PointerEvent): void {
+    const area = this.dragArea(from, event);
+    const vertex = new THREE.Vector3();
+    const touched = [...this.entries].filter(([, { mesh }]) => {
+      const positions = mesh.geometry.getAttribute('position');
+      const outline = new THREE.Box2();
+      mesh.updateMatrixWorld();
+      for (let i = 0; i < (positions?.count ?? 0); i++) {
+        vertex.fromBufferAttribute(positions, i).applyMatrix4(mesh.matrixWorld);
+        const screen = this.toScreen(vertex);
+        outline.expandByPoint(new THREE.Vector2(screen.x, screen.y));
+      }
+      return !outline.isEmpty() && outline.intersectsBox(area);
+    });
+    const { selection, select } = useEditor.getState();
+    select([...new Set([...selection, ...touched.map(([id]) => id)])]);
+  }
+
   private cancelGesture = (): void => {
+    this.selectionBox.classList.add('hidden');
     this.gesture = undefined;
     this.orbit.enabled = true;
     this.pivot.visible = true;
@@ -805,20 +860,29 @@ export class SceneController {
   private onPointerDown = (event: PointerEvent): void => {
     this.valueEditor.commit();
     if (event.button !== 0 || this.gizmo?.axis) return;
-    const { mode, selection, toggle, select } = useEditor.getState();
+    const { mode, selection, select } = useEditor.getState();
     this.aim(event);
     const hit = this.hitShape();
-    if (mode === 'workplane' || mode === 'ruler' || !hit) {
+    const picking = mode !== 'workplane' && mode !== 'ruler';
+    if (picking && event.shiftKey) {
+      // Otherwise the camera would pan along.
+      this.orbit.enabled = false;
+      this.gesture = {
+        kind: 'box',
+        x: event.clientX,
+        y: event.clientY,
+        id: hit?.object.userData.id,
+        moved: false,
+      };
+      return;
+    }
+    if (!picking || !hit) {
       this.gesture = { kind: 'click', x: event.clientX, y: event.clientY };
       return;
     }
 
     this.orbit.enabled = false;
     const id = hit.object.userData.id as string;
-    if (event.shiftKey) {
-      toggle(id);
-      return;
-    }
     if (!selection.includes(id)) select([id]);
     const normal = new THREE.Vector3(...useEditor.getState().workplane.normal);
     this.gesture = {
@@ -845,6 +909,7 @@ export class SceneController {
   private onPointerMove = (event: PointerEvent): void => {
     const gesture = this.gesture;
     if (gesture?.kind === 'resize') this.resize(event, gesture);
+    if (gesture?.kind === 'box') this.drawSelectionBox(event, gesture);
     if (gesture?.kind !== 'move') return;
     const travelled = Math.hypot(event.clientX - gesture.x, event.clientY - gesture.y);
     if (!gesture.moved && travelled < DRAG_THRESHOLD_PX) return;
@@ -863,7 +928,14 @@ export class SceneController {
     this.gesture = undefined;
     this.orbit.enabled = true;
     this.pivot.visible = true;
+    this.selectionBox.classList.add('hidden');
     if (!gesture || event.button !== 0) return;
+
+    if (gesture.kind === 'box') {
+      if (gesture.moved) this.selectArea(gesture, event);
+      else if (gesture.id) useEditor.getState().toggle(gesture.id);
+      return;
+    }
 
     if (gesture.kind === 'resize') {
       const { size, position, start } = gesture;

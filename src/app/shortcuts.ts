@@ -5,7 +5,10 @@ import * as actions from './actions';
 
 export function handleKey(event: KeyboardEvent): void {
   const target = event.target as HTMLElement;
-  if (target.closest('input, select, textarea, dialog')) return;
+  // Typing belongs to the field. Escape still works on sliders, colour pickers and menus.
+  const typing = 'input:not([type=range], [type=color]), textarea';
+  const ignored = event.key === 'Escape' ? typing : 'input, select, textarea';
+  if (target.closest(ignored)) return;
 
   const editor = useEditor.getState();
   const key = event.key.toLowerCase();
@@ -26,7 +29,11 @@ export function handleKey(event: KeyboardEvent): void {
   const plain: Record<string, () => void> = {
     delete: actions.deleteSelection,
     backspace: actions.deleteSelection,
-    escape: () => (editor.mode === 'select' ? editor.select([]) : editor.set({ mode: 'select' })),
+    // First back to moving, keeping the selection; pressed again, it deselects.
+    escape: () =>
+      editor.mode === 'select' && editor.tool === 'translate'
+        ? editor.select([])
+        : editor.set({ tool: 'translate', mode: 'select' }),
     t: () => editor.set({ tool: 'translate', mode: 'select' }),
     r: () => editor.set({ tool: 'rotate', mode: 'select' }),
     d: () => void actions.placeOnGround(),

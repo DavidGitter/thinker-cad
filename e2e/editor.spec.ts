@@ -409,3 +409,47 @@ test('ring and bevel are set with sliders or typed numbers', async ({ page }) =>
   await expect(page.getByTestId('save-state')).toHaveText('Saved');
   await page.screenshot({ path: 'test-results/bevel.png' });
 });
+
+test('shift-drag selects an area and escape returns to moving', async ({ page }) => {
+  await shape(page, 'Box').click();
+  await shape(page, 'Sphere').click();
+  await expect(page.getByTestId('save-state')).toHaveText('Saved');
+  const heading = (name: string) => inspector(page).getByRole('heading', { name });
+  const area = (await page.getByTestId('viewport').boundingBox())!;
+  const drag = async (from: [number, number], to: [number, number]) => {
+    await page.keyboard.down('Shift');
+    await page.mouse.move(area.x + area.width * from[0], area.y + area.height * from[1]);
+    await page.mouse.down();
+    await page.mouse.move(area.x + area.width * to[0], area.y + area.height * to[1], { steps: 8 });
+  };
+  const release = async () => {
+    await page.mouse.up();
+    await page.keyboard.up('Shift');
+  };
+  await page.locator('body').press('Escape');
+  await expect(heading('Properties')).toBeVisible();
+
+  // A rectangle over empty ground selects nothing.
+  await drag([0.05, 0.85], [0.2, 0.95]);
+  await release();
+  await expect(heading('Properties')).toBeVisible();
+
+  await drag([0.15, 0.15], [0.9, 0.85]);
+  await expect(page.getByTestId('selection-box')).toBeVisible();
+  await page.screenshot({ path: 'test-results/box-select.png' });
+  await release();
+  await expect(page.getByTestId('selection-box')).toBeHidden();
+  await expect(heading('2 shapes')).toBeVisible();
+
+  // From rotate, and from another mode, Escape goes back to moving and keeps the selection.
+  const move = page.getByRole('button', { name: 'Move', exact: true });
+  for (const other of ['Rotate', 'Mirror']) {
+    await page.getByRole('button', { name: other, exact: true }).click();
+    await expect(move).toHaveAttribute('aria-pressed', 'false');
+    await page.keyboard.press('Escape');
+    await expect(move).toHaveAttribute('aria-pressed', 'true');
+    await expect(heading('2 shapes')).toBeVisible();
+  }
+  await page.keyboard.press('Escape');
+  await expect(heading('Properties')).toBeVisible();
+});
