@@ -18,6 +18,8 @@ interface NodeBase {
   rotation: Vec3;
   /** Dimensions along the shape's own axes (mm). */
   size: Vec3;
+  /** Which of the shape's own axes are flipped. Applied before rotation. */
+  mirror?: [boolean, boolean, boolean];
 }
 
 export type ShapeNode = NodeBase &

@@ -4,6 +4,8 @@ import { GROUND, useEditor } from '../state/editorStore';
 const HINTS = {
   workplane: 'Click a face to put the workplane there; click empty space to reset it.',
   ruler: 'Click two points to measure. Esc to finish.',
+  mirror: 'Click an arrow to mirror the selection along that axis. Esc to finish.',
+  align: 'Select two or more shapes (Shift+click), then click a dot to line them up. Esc to finish.',
   select: '',
 };
 

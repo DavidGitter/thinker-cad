@@ -54,7 +54,7 @@ export function shapeKey(node: ShapeNode): string {
                   node.children.map((c) => [shapeKey(c), c.position, c.rotation, c.hole]),
                 ]
               : [];
-  return JSON.stringify([node.kind, node.size, own]);
+  return JSON.stringify([node.kind, node.size, node.mirror?.map(Number), own]);
 }
 
 const CACHE_LIMIT = 500;
@@ -76,7 +76,7 @@ export function getMesh(node: ShapeNode, assets: Record<string, MeshAsset>): Pro
   if (!mesh) {
     // Imported meshes that are not watertight cannot go through the kernel; show them as-is.
     mesh = call('mesh', { node }, assetsFor(node, assets)).catch((error) => {
-      if (node.kind === 'mesh') return scaledAsset(assets[node.assetId], node.size);
+      if (node.kind === 'mesh') return scaledAsset(assets[node.assetId], node);
       cache.delete(key);
       throw error;
     });
@@ -86,7 +86,7 @@ export function getMesh(node: ShapeNode, assets: Record<string, MeshAsset>): Pro
   return mesh;
 }
 
-function scaledAsset(asset: MeshAsset, size: ShapeNode['size']): MeshData {
+function scaledAsset(asset: MeshAsset, { size, mirror }: ShapeNode): MeshData {
   const min = [Infinity, Infinity, Infinity];
   const max = [-Infinity, -Infinity, -Infinity];
   asset.positions.forEach((v, i) => {
@@ -95,7 +95,15 @@ function scaledAsset(asset: MeshAsset, size: ShapeNode['size']): MeshData {
   });
   const positions = asset.positions.map((v, i) => {
     const a = i % 3;
-    return (v - (min[a] + max[a]) / 2) * (size[a] / (max[a] - min[a] || 1));
+    const sign = mirror?.[a] ? -1 : 1;
+    return (v - (min[a] + max[a]) / 2) * sign * (size[a] / (max[a] - min[a] || 1));
   });
-  return { positions, indices: asset.indices };
+  // An odd number of flips turns the triangles inside out, so reverse their winding.
+  const indices = asset.indices.slice();
+  if ((mirror?.filter(Boolean).length ?? 0) % 2) {
+    for (let t = 0; t < indices.length; t += 3) {
+      [indices[t + 1], indices[t + 2]] = [indices[t + 2], indices[t + 1]];
+    }
+  }
+  return { positions, indices };
 }

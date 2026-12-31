@@ -24,7 +24,9 @@ npm run test:e2e   # browser tests
   height; hold Shift to keep proportions
 - Place the selection on the ground
 - Solid / hole, group / ungroup, union, subtract, intersect
-- Align, duplicate, copy / paste, workplane on any face, ruler
+- Mirror mode: an arrow per axis flips the selection
+- Align mode: three dots per axis line shapes up by their start, middle or end
+- Duplicate, copy / paste, workplane on any face, ruler
 - Undo / redo, autosave, multiple projects, `.tcad.json` project files
 - Import and export STL, OBJ, 3MF, GLB (millimetres, Z up; GLB is converted to metres, Y up)
 
@@ -38,6 +40,7 @@ npm run test:e2e   # browser tests
 | T, R | Move, rotate |
 | W, M, H | Workplane, ruler, toggle hole |
 | D | Place on ground |
+| F, L | Mirror mode, align mode |
 | Arrows (Alt: up/down, Shift: x10) | Nudge |
 | Ctrl+Z / Ctrl+Y, Ctrl+C / V / D / A | Undo / redo, copy / paste / duplicate / select all |
 | Ctrl+G / Ctrl+Shift+G | Group / ungroup |

@@ -2,7 +2,7 @@ import { create } from 'zustand';
 import type { ShapeNode, Vec3 } from '../document/types';
 
 export type Tool = 'translate' | 'rotate';
-export type Mode = 'select' | 'workplane' | 'ruler';
+export type Mode = 'select' | 'workplane' | 'ruler' | 'mirror' | 'align';
 
 export interface Workplane {
   origin: Vec3;

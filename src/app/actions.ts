@@ -1,6 +1,6 @@
 import { Quaternion, Vector3 } from 'three';
 import { createPrimitive, newId } from '../document/factory';
-import { alignOffsets, cloneNode, ungroup, type AlignMode } from '../document/operations';
+import { alignOffsets, cloneNode, mirrorNode, ungroup, type AlignMode } from '../document/operations';
 import { deserialize, serialize } from '../document/serializer';
 import { boundsOf, clean, nodeMatrix, toRotation } from '../document/transform';
 import type { GroupOp, PrimitiveKind, ShapeNode, Vec3 } from '../document/types';
@@ -214,6 +214,22 @@ export function placeOnGround() {
         ...n,
         position: [n.position[0], n.position[1], clean(n.position[2] - drop.get(n.id)!)],
       })),
+    );
+  });
+}
+
+/** Mirrors the selection as a whole, so it stays in the space it already occupies. */
+export function mirror(axis: 0 | 1 | 2) {
+  return guard('Mirror', async () => {
+    const nodes = selectedNodes();
+    if (!nodes.length) return;
+    const all = (await Promise.all(nodes.map(worldBounds))).reduce((a, b) => a.union(b));
+    const middle = (all.min.getComponent(axis) + all.max.getComponent(axis)) / 2;
+    apply(
+      mapNodes(
+        nodes.map((n) => n.id),
+        (n) => mirrorNode(n, axis, middle),
+      ),
     );
   });
 }

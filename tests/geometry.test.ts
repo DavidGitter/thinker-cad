@@ -1,6 +1,8 @@
+import { Vector3 } from 'three';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { createPrimitive } from '../src/document/factory';
-import { boundsOf } from '../src/document/transform';
+import { mirrorNode, ungroup } from '../src/document/operations';
+import { boundsOf, nodeMatrix } from '../src/document/transform';
 import type { GroupOp, ShapeNode, Vec3 } from '../src/document/types';
 import {
   buildMesh, evaluate, measureGroup, textAspect, withScope, type Kernel,
@@ -88,5 +90,53 @@ describe('solid operations', () => {
     const outer = group('subtract', [inner, box([4, 4, 20])]);
     expect(volume(outer)).toBeCloseTo(1500 - 160);
     expect(volume({ ...outer, size: [outer.size[0] * 2, outer.size[1], outer.size[2]] })).toBeCloseTo(2 * (1500 - 160));
+  });
+});
+
+describe('mirroring', () => {
+  const corners = (node: ShapeNode) => {
+    const { positions } = buildMesh(kernel, node);
+    const matrix = nodeMatrix(node);
+    const points = [];
+    for (let i = 0; i < positions.length; i += 3) {
+      points.push(new Vector3().fromArray(positions, i).applyMatrix4(matrix));
+    }
+    return points;
+  };
+
+  /** Every vertex of `actual` is a vertex of `expected` and the other way round. */
+  const expectSamePoints = (actual: Vector3[], expected: Vector3[]) => {
+    for (const [from, to] of [[actual, expected], [expected, actual]]) {
+      for (const p of from) expect(Math.min(...to.map((q) => p.distanceTo(q)))).toBeLessThan(1e-3);
+    }
+  };
+
+  const flipped = (points: Vector3[], axis: number, at: number) =>
+    points.map((p) => p.clone().setComponent(axis, 2 * at - p.getComponent(axis)));
+
+  // A lopsided, tilted group: any wrong sign shows up as a moved vertex.
+  const lopsided = (): ShapeNode => ({
+    ...group('union', [
+      box([10, 4, 2]),
+      { ...box([2, 3, 8], [4, 1, 4]), rotation: [20, 35, 50] as Vec3 },
+    ]),
+    rotation: [15, 25, 40],
+    position: [7, -3, 5],
+  });
+
+  it.each([0, 1, 2] as const)('reflects a rotated shape in axis %i', (axis) => {
+    const node = lopsided();
+    const mirrored = mirrorNode(node, axis, 2);
+    expectSamePoints(corners(mirrored), flipped(corners(node), axis, 2));
+    expect(volume(mirrored)).toBeCloseTo(volume(node), 3);
+    expectSamePoints(corners(mirrorNode(mirrored, axis, 2)), corners(node));
+  });
+
+  it('survives ungrouping', () => {
+    const node = mirrorNode(mirrorNode(lopsided(), 0, 0), 2, 1);
+    const plain = lopsided();
+    const expected = ungroup(plain)
+      .map((child) => flipped(flipped(corners(child), 0, 0), 2, 1));
+    ungroup(node).forEach((child, i) => expectSamePoints(corners(child), expected[i]));
   });
 });

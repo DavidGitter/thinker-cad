@@ -1,5 +1,5 @@
 import {
-  ArrowDownToLine, Blend, ClipboardPaste, Combine, Copy, CopyPlus, Download, FolderOpen, Group, Layers, Move3d,
+  AlignStartVertical, ArrowDownToLine, Blend, ClipboardPaste, Combine, Copy, CopyPlus, Download, FlipHorizontal2, FolderOpen, Group, Layers, Move3d,
   Redo2, Rotate3d, Ruler, Save, SquareDashedBottom, SquaresSubtract, Trash2, Undo2,
   Ungroup, Upload, type LucideIcon,
 } from 'lucide-react';
@@ -75,6 +75,8 @@ export function Toolbar({ onShowProjects }: { onShowProjects(): void }) {
       <Divider />
       <Tool icon={Move3d} label="Move" active={tool === 'translate' && mode === 'select'} onClick={() => set({ tool: 'translate', mode: 'select' })} />
       <Tool icon={Rotate3d} label="Rotate" active={tool === 'rotate' && mode === 'select'} onClick={() => set({ tool: 'rotate', mode: 'select' })} />
+      <Tool icon={FlipHorizontal2} label="Mirror" active={mode === 'mirror'} onClick={() => set({ mode: mode === 'mirror' ? 'select' : 'mirror' })} />
+      <Tool icon={AlignStartVertical} label="Align" active={mode === 'align'} onClick={() => set({ mode: mode === 'align' ? 'select' : 'align' })} />
       <Tool icon={Layers} label="Workplane" active={mode === 'workplane'} onClick={() => set({ mode: mode === 'workplane' ? 'select' : 'workplane' })} />
       <Tool icon={Ruler} label="Ruler" active={mode === 'ruler'} onClick={() => set({ mode: mode === 'ruler' ? 'select' : 'ruler' })} />
       <Tool icon={SquareDashedBottom} label="Select all" disabled={!doc.nodes.length} onClick={actions.selectAll} />

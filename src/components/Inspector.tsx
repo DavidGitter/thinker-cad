@@ -90,7 +90,7 @@ export function Inspector() {
           <h2 className="heading">Properties</h2>
           <p>Select a shape to edit it. Shift+click selects several.</p>
           <p>Right-drag orbits, middle-drag pans, the wheel zooms.</p>
-          <p>Keys: T move, R rotate, W workplane, M ruler, H hole, D place on ground, arrows nudge.</p>
+          <p>Keys: T move, R rotate, W workplane, M ruler, H hole, D place on ground, F mirror, L align, arrows nudge.</p>
         </div>
       )}
 

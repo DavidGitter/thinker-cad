@@ -30,6 +30,8 @@ export function handleKey(event: KeyboardEvent): void {
     t: () => editor.set({ tool: 'translate', mode: 'select' }),
     r: () => editor.set({ tool: 'rotate', mode: 'select' }),
     d: () => void actions.placeOnGround(),
+    f: () => editor.set({ mode: editor.mode === 'mirror' ? 'select' : 'mirror' }),
+    l: () => editor.set({ mode: editor.mode === 'align' ? 'select' : 'align' }),
     w: () => editor.set({ mode: 'workplane' }),
     m: () => editor.set({ mode: 'ruler' }),
     h: () => actions.updateSelection({ hole: !actions.selectedNodes().every((n) => n.hole) }),

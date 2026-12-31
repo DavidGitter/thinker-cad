@@ -1,4 +1,4 @@
-import { Matrix4, Vector3 } from 'three';
+import { Matrix4, Quaternion, Vector3 } from 'three';
 import { newId } from './factory';
 import { clean, nodeMatrix, toQuaternion, toRotation } from './transform';
 import type { ShapeNode, Vec3 } from './types';
@@ -14,6 +14,31 @@ export function cloneNode(node: ShapeNode, offset: Vec3 = [0, 0, 0]): ShapeNode 
   return copy;
 }
 
+type Flags = NonNullable<ShapeNode['mirror']>;
+
+const NOT_MIRRORED: Flags = [false, false, false];
+
+/** The rotation as seen in a mirror that flips `axis`: turns about the other two axes reverse. */
+function reflect({ x, y, z, w }: Quaternion, axis: number): Quaternion {
+  const sign = [0, 1, 2].map((i) => (i === axis ? 1 : -1));
+  return new Quaternion(x * sign[0], y * sign[1], z * sign[2], w);
+}
+
+/**
+ * Mirrors a shape in the plane where coordinate `axis` equals `at`. A reflected rotation is the
+ * mirrored rotation applied to the mirrored shape, so no other distortion is ever needed.
+ */
+export function mirrorNode(node: ShapeNode, axis: 0 | 1 | 2, at: number): ShapeNode {
+  const position = [...node.position] as Vec3;
+  position[axis] = clean(2 * at - position[axis]);
+  return {
+    ...node,
+    position,
+    rotation: toRotation(reflect(toQuaternion(node.rotation), axis)),
+    mirror: (node.mirror ?? NOT_MIRRORED).map((m, i) => (i === axis ? !m : m)) as Flags,
+  };
+}
+
 /**
  * Returns the group's children in the group's parent space. Exact unless the group was
  * stretched unevenly while a child is rotated off-axis: that would need shear, which shapes
@@ -24,6 +49,7 @@ export function ungroup(group: ShapeNode): ShapeNode[] {
   const factor = new Vector3(...(group.size.map((s, i) => s / group.naturalSize[i]) as Vec3));
   const matrix: Matrix4 = nodeMatrix(group);
   const rotation = toQuaternion(group.rotation);
+  const flipped = group.mirror ?? NOT_MIRRORED;
 
   return group.children.map((child) => {
     const childRotation = toQuaternion(child.rotation);
@@ -31,12 +57,20 @@ export function ungroup(group: ShapeNode): ShapeNode[] {
       const direction = new Vector3().setComponent(axis, 1).applyQuaternion(childRotation);
       return clean(s * direction.multiply(factor).length());
     }) as Vec3;
-    const position = new Vector3(...child.position).multiply(factor).applyMatrix4(matrix);
+    const local = new Vector3(...child.position).multiply(factor);
+    let turned = childRotation;
+    flipped.forEach((flip, axis) => {
+      if (!flip) return;
+      local.setComponent(axis, -local.getComponent(axis));
+      turned = reflect(turned, axis);
+    });
+    const position = local.applyMatrix4(matrix);
     return {
       ...child,
       size,
       position: position.toArray().map(clean) as Vec3,
-      rotation: toRotation(rotation.clone().multiply(childRotation)),
+      rotation: toRotation(rotation.clone().multiply(turned)),
+      mirror: (child.mirror ?? NOT_MIRRORED).map((m, i) => m !== flipped[i]) as Flags,
     };
   });
 }

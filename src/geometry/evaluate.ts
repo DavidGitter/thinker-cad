@@ -90,6 +90,12 @@ const emptyMesh = (wasm: ManifoldToplevel) =>
 
 /** The shape in its own coordinates: centred on the origin, without position or rotation. */
 export function evaluate(kernel: Kernel, node: ShapeNode, track: Track): Manifold {
+  const shape = unmirrored(kernel, node, track);
+  if (!node.mirror?.some(Boolean)) return shape;
+  return track(shape.scale(node.mirror.map((flip) => (flip ? -1 : 1)) as Vec3));
+}
+
+function unmirrored(kernel: Kernel, node: ShapeNode, track: Track): Manifold {
   const { Manifold } = kernel.wasm;
   switch (node.kind) {
     case 'box':

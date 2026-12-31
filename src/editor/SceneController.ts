@@ -3,7 +3,8 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
 import { toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { addShape } from '../app/actions';
-import { clean, toQuaternion, toRotation } from '../document/transform';
+import { AxisButtons } from './AxisButtons';
+import { boundsOf, clean, toQuaternion, toRotation } from '../document/transform';
 import type { PrimitiveKind, ShapeNode, Vec3 } from '../document/types';
 import { getMesh, shapeKey } from '../geometry/client';
 import { mapNodes, useDocument } from '../state/documentStore';
@@ -93,6 +94,7 @@ export class SceneController {
   private gesture?: Gesture;
   private knobs: Knob[] = [];
   private sizeLabel = document.createElement('div');
+  private axisButtons: AxisButtons;
   private gizmoStarts: Start[] = [];
   private pivotStart = new THREE.Object3D();
   private cleanup: (() => void)[] = [];
@@ -106,6 +108,7 @@ export class SceneController {
     host.appendChild(this.rulerLabel);
 
     this.buildKnobs();
+    this.axisButtons = new AxisButtons(host);
 
     this.camera.up.copy(Z);
     const sun = new THREE.DirectionalLight('#ffffff', 1.6);
@@ -162,6 +165,7 @@ export class SceneController {
       this.renderer.render(this.scene, this.camera);
       this.placeRulerLabel();
       this.placeKnobs();
+      this.placeAxisButtons();
     });
   }
 
@@ -175,6 +179,7 @@ export class SceneController {
     this.renderer.domElement.remove();
     this.rulerLabel.remove();
     this.sizeLabel.remove();
+    this.axisButtons.dispose();
     this.knobs.forEach((k) => k.element.remove());
   }
 
@@ -285,7 +290,8 @@ export class SceneController {
     this.grid.quaternion.setFromUnitVectors(Z, normal);
 
     if (mode !== 'ruler' && this.rulerPoints.length) this.setRuler([]);
-    this.renderer.domElement.style.cursor = mode === 'select' ? '' : 'crosshair';
+    this.renderer.domElement.style.cursor =
+      mode === 'workplane' || mode === 'ruler' ? 'crosshair' : '';
 
     // Leave the gizmo alone while the user is holding it.
     if (!this.gizmo.dragging) this.attachGizmo();
@@ -375,13 +381,45 @@ export class SceneController {
 
   // ---- resize knobs -----------------------------------------------------
 
+  private placeAxisButtons(): void {
+    const { selection, mode } = useEditor.getState();
+    const needed = mode === 'mirror' ? 1 : mode === 'align' ? 2 : Infinity;
+    const meshes = selection.flatMap((id) => this.entries.get(id)?.mesh ?? []);
+    // Hidden while shapes are being dragged, so the buttons never trail behind them.
+    const dragging = this.gesture?.kind === 'move' && this.gesture.moved;
+    if (meshes.length < needed || dragging) {
+      this.axisButtons.hide();
+      return;
+    }
+    const box = new THREE.Box3();
+    // The geometry's own box is cached, which keeps this cheap enough to run every frame.
+    for (const mesh of meshes) box.union(this.worldBox(mesh));
+    this.axisButtons.place(mode as 'mirror' | 'align', box, this.camera);
+  }
+
+  private boxes = new WeakMap<THREE.BufferGeometry, { at: string; box: THREE.Box3 }>();
+
+  /** Tight bounds of a rotated mesh, recomputed only when it moves or changes shape. */
+  private worldBox(mesh: Entry['mesh']): THREE.Box3 {
+    mesh.updateMatrixWorld();
+    const at = mesh.matrixWorld.elements.join();
+    let cached = this.boxes.get(mesh.geometry);
+    if (cached?.at !== at) {
+      const positions = mesh.geometry.getAttribute('position');
+      cached = { at, box: boundsOf(positions?.array ?? [], mesh.matrixWorld) };
+      this.boxes.set(mesh.geometry, cached);
+    }
+    return cached.box;
+  }
+
   private buildKnobs(): void {
     for (const sign of KNOB_SIGNS) {
       const element = document.createElement('div');
       const corner = sign[0] !== 0 && sign[1] !== 0;
-      const look = sign[2] > 0 ? 'size-3 bg-slate-800 border-white' : 'bg-white border-slate-800';
-      element.className = `absolute hidden -translate-x-1/2 -translate-y-1/2 touch-none border-2 ${
-        corner ? 'size-3' : 'size-2.5'
+      const look = sign[2] > 0 ? 'bg-slate-800 border-white' : 'bg-white border-slate-800';
+      // The invisible ::after margin makes the clickable area larger than the square.
+      element.className = `absolute hidden -translate-x-1/2 -translate-y-1/2 touch-none border-2 after:absolute after:-inset-0.5 ${
+        corner || sign[2] > 0 ? 'size-4' : 'size-3.5'
       } ${look} hover:!bg-sky-400`;
       element.style.cursor = sign[2] > 0 ? 'ns-resize' : 'pointer';
       element.title = `Drag to ${sign[2] > 0 ? 'change the height' : 'resize'}, Shift keeps proportions`;
@@ -637,7 +675,7 @@ export class SceneController {
     const { mode, selection, toggle, select } = useEditor.getState();
     this.aim(event);
     const hit = this.hitShape();
-    if (mode !== 'select' || !hit) {
+    if (mode === 'workplane' || mode === 'ruler' || !hit) {
       this.gesture = { kind: 'click', x: event.clientX, y: event.clientY };
       return;
     }
@@ -729,7 +767,7 @@ export class SceneController {
   private click(event: PointerEvent): void {
     const editor = useEditor.getState();
     this.aim(event);
-    if (editor.mode === 'select') {
+    if (editor.mode !== 'workplane' && editor.mode !== 'ruler') {
       if (!event.shiftKey) editor.select([]);
     } else if (editor.mode === 'workplane') {
       const surface = this.surface();

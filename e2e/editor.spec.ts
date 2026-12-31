@@ -209,3 +209,61 @@ test('resize with the knobs and place on the ground', async ({ page }) => {
   expect(await value('Z')).toBeCloseTo(((depth + height) / 2) * Math.SQRT1_2, 3);
   await page.screenshot({ path: 'test-results/tilted.png' });
 });
+
+test('mirror mode flips the selection with an arrow per axis', async ({ page }) => {
+  await shape(page, 'Box').click();
+  await setField(page, 'X', 30, 1);
+  await page.getByRole('button', { name: 'Mirror', exact: true }).click();
+  await expect(page.getByRole('button', { name: /^Mirror [XYZ]$/ })).toHaveCount(3);
+  await page.screenshot({ path: 'test-results/mirror.png' });
+
+  // Mirroring a box tilted about X in Y or Z reverses the tilt.
+  await page.getByRole('button', { name: 'Mirror Y' }).click();
+  await expect(field(page, 'X', 1)).toHaveValue('-30');
+  await page.getByRole('button', { name: 'Mirror Z' }).click();
+  await expect(field(page, 'X', 1)).toHaveValue('30');
+
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('button', { name: 'Mirror Y' })).toBeHidden();
+});
+
+test('align mode lines shapes up on every axis', async ({ page }) => {
+  await shape(page, 'Box').click();
+  await setField(page, 'Width', 40);
+  await shape(page, 'Sphere').click();
+  await setField(page, 'Y', 30);
+  await setField(page, 'Z', 40);
+  await page.getByRole('button', { name: 'Align', exact: true }).click();
+  const dot = (name: string) => page.getByRole('button', { name, exact: true });
+  await expect(dot('Align left')).toBeHidden();
+  await page.keyboard.press('Control+a');
+  await expect(page.getByTestId('viewport').getByRole('button', { name: /^Align / })).toHaveCount(9);
+  await page.screenshot({ path: 'test-results/align-mode.png' });
+
+  await dot('Align left').click();
+  await dot('Align back').click();
+  await dot('Align bottom').click();
+  await page.screenshot({ path: 'test-results/align-done.png' });
+
+  // Both now start at the same X and Z and end at the same Y.
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
+  const stored = () =>
+    page.evaluate(
+      () =>
+        new Promise<{ position: number[]; size: number[] }[]>((resolve) => {
+          indexedDB.open('thinker-cad').onsuccess = (e) => {
+            const db = (e.target as IDBOpenDBRequest).result;
+            db.transaction('projects').objectStore('projects').getAll().onsuccess = (r) =>
+              resolve((r.target as IDBRequest).result[0].doc.nodes);
+          };
+        }),
+    );
+  await expect(page.getByTestId('save-state')).toHaveText('Saved');
+  const edge = async (axis: number, side: number) =>
+    (await stored()).map((n) => n.position[axis] + (side * n.size[axis]) / 2);
+  for (const [axis, side] of [[0, -1], [1, 1], [2, -1]]) {
+    const [a, b] = await edge(axis, side);
+    expect(a).toBeCloseTo(b, 3);
+  }
+});
