@@ -20,6 +20,8 @@ npm run test:e2e   # browser tests
 
 - Box, cylinder, sphere, cone and text; click or drag onto the scene
 - Move, rotate, resize (gizmo, direct dragging, or exact numbers), grid and angle snapping
+- Resize knobs on a selected shape: underside corners and edges for width and depth, top for height
+- Place the selection on the ground
 - Solid / hole, group / ungroup, union, subtract, intersect
 - Align, duplicate, copy / paste, workplane on any face, ruler
 - Undo / redo, autosave, multiple projects, `.tcad.json` project files
@@ -34,6 +36,7 @@ npm run test:e2e   # browser tests
 | Shift+click | Add to selection |
 | T, R, S | Move, rotate, resize |
 | W, M, H | Workplane, ruler, toggle hole |
+| D | Place on ground |
 | Arrows (Alt: up/down, Shift: x10) | Nudge |
 | Ctrl+Z / Ctrl+Y, Ctrl+C / V / D / A | Undo / redo, copy / paste / duplicate / select all |
 | Ctrl+G / Ctrl+Shift+G | Group / ungroup |

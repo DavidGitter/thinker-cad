@@ -10,7 +10,7 @@ export default defineConfig({
     launchOptions: { args: ['--enable-unsafe-swiftshader', '--use-gl=angle', '--use-angle=swiftshader'] },
   },
   webServer: {
-    command: 'npm run dev -- --port 4317 --strictPort',
+    command: 'npm run dev -- --port 4317 --strictPort --bypass-lock',
     url: 'http://localhost:4317',
     reuseExistingServer: false,
   },

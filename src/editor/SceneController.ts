@@ -31,6 +31,15 @@ interface Start {
 type Gesture =
   | { kind: 'click'; x: number; y: number }
   | {
+      kind: 'resize';
+      knob: Knob;
+      start: Start;
+      plane: THREE.Plane;
+      from: THREE.Vector3;
+      size: Vec3;
+      position: Vec3;
+    }
+  | {
       kind: 'move';
       x: number;
       y: number;
@@ -49,6 +58,22 @@ function topOf({ node, quaternion }: Start): number {
   return node.position[2] + reach;
 }
 
+interface Knob {
+  element: HTMLDivElement;
+  /** Which side of the shape it sits on, per local axis. 0 means that axis is not resized. */
+  sign: Vec3;
+}
+
+/** Corners and edge midpoints of the underside resize width and depth; the top one, height. */
+const KNOB_SIGNS: Vec3[] = [
+  [-1, -1, -1], [1, -1, -1], [1, 1, -1], [-1, 1, -1],
+  [0, -1, -1], [1, 0, -1], [0, 1, -1], [-1, 0, -1],
+  [0, 0, 1],
+];
+
+/** How far the move arrows float above the shape, clear of the height knob. */
+const GIZMO_LIFT_PX = 30;
+
 export type View = 'home' | 'top' | 'front' | 'right' | 'fit';
 
 export class SceneController {
@@ -66,6 +91,8 @@ export class SceneController {
   private entries = new Map<string, Entry>();
   private raycaster = new THREE.Raycaster();
   private gesture?: Gesture;
+  private knobs: Knob[] = [];
+  private sizeLabel = document.createElement('div');
   private gizmoStarts: Start[] = [];
   private pivotStart = new THREE.Object3D();
   private cleanup: (() => void)[] = [];
@@ -77,6 +104,8 @@ export class SceneController {
     this.rulerLabel.className =
       'pointer-events-none absolute hidden -translate-x-1/2 -translate-y-full whitespace-pre rounded bg-slate-900/90 px-2 py-1 text-xs text-white';
     host.appendChild(this.rulerLabel);
+
+    this.buildKnobs();
 
     this.camera.up.copy(Z);
     const sun = new THREE.DirectionalLight('#ffffff', 1.6);
@@ -104,8 +133,9 @@ export class SceneController {
     this.gizmo.addEventListener('objectChange', this.onGizmoChange);
     this.gizmo.addEventListener('mouseUp', this.onGizmoEnd);
 
-    this.listen(this.renderer.domElement, 'pointermove', this.onPointerMove);
+    this.listen(window, 'pointermove', this.onPointerMove);
     this.listen(window, 'pointerup', this.onPointerUp);
+    this.listen(window, 'pointercancel', this.cancelGesture);
     this.listen(host, 'dragover', (e: DragEvent) => {
       if (e.dataTransfer?.types.includes(SHAPE_DRAG_TYPE)) e.preventDefault();
     });
@@ -128,8 +158,10 @@ export class SceneController {
     this.setView('home');
     this.sync();
     this.renderer.setAnimationLoop(() => {
+      this.liftGizmo();
       this.renderer.render(this.scene, this.camera);
       this.placeRulerLabel();
+      this.placeKnobs();
     });
   }
 
@@ -142,6 +174,8 @@ export class SceneController {
     this.renderer.dispose();
     this.renderer.domElement.remove();
     this.rulerLabel.remove();
+    this.sizeLabel.remove();
+    this.knobs.forEach((k) => k.element.remove());
   }
 
   setView(view: View): void {
@@ -322,13 +356,160 @@ export class SceneController {
       this.pivot.quaternion.identity();
     }
     this.pivot.scale.set(1, 1, 1);
-    // Move handles sit on top of the selection so the body stays free for direct dragging.
-    if (tool === 'translate') this.pivot.position.z = Math.max(...starts.map(topOf));
     this.gizmo.setMode(tool);
     this.gizmo.setSpace(tool === 'scale' ? 'local' : 'world');
     this.gizmo.setRotationSnap(angleSnap ? THREE.MathUtils.degToRad(angleSnap) : null);
     this.gizmo.attach(this.pivot);
   }
+
+  /** Move handles sit above the selection so the body stays free for direct dragging. */
+  private liftGizmo(): void {
+    const { selection, tool } = useEditor.getState();
+    if (tool !== 'translate' || !this.gizmo.object || this.gizmo.dragging) return;
+    const starts = this.startsFor(selection);
+    if (!starts.length) return;
+    const perPixel =
+      (2 *
+        this.camera.position.distanceTo(this.pivot.position) *
+        Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2))) /
+      Math.max(this.host.clientHeight, 1);
+    this.pivot.position.z = Math.max(...starts.map(topOf)) + GIZMO_LIFT_PX * perPixel;
+  }
+
+  // ---- resize knobs -----------------------------------------------------
+
+  private buildKnobs(): void {
+    for (const sign of KNOB_SIGNS) {
+      const element = document.createElement('div');
+      const corner = sign[0] !== 0 && sign[1] !== 0;
+      const look = sign[2] > 0 ? 'size-3 bg-slate-800 border-white' : 'bg-white border-slate-800';
+      element.className = `absolute hidden -translate-x-1/2 -translate-y-1/2 touch-none border-2 ${
+        corner ? 'size-3' : 'size-2.5'
+      } ${look} hover:!bg-sky-400`;
+      element.style.cursor = sign[2] > 0 ? 'ns-resize' : 'pointer';
+      element.title = sign[2] > 0 ? 'Drag to change the height' : 'Drag to resize';
+      element.dataset.testid = `knob-${sign.join(',')}`;
+      const knob = { element, sign };
+      this.listen(element, 'pointerdown', (e: PointerEvent) => this.onKnobDown(e, knob));
+      this.host.appendChild(element);
+      this.knobs.push(knob);
+    }
+    this.sizeLabel.className =
+      'pointer-events-none absolute hidden -translate-x-1/2 -translate-y-full whitespace-nowrap rounded bg-slate-900/90 px-2 py-1 text-xs text-white';
+    this.host.appendChild(this.sizeLabel);
+  }
+
+  /** The single shape that can be resized right now, if any. */
+  private resizable(): { node: ShapeNode; entry: Entry } | null {
+    const { selection, mode, tool } = useEditor.getState();
+    // While rotating, the knobs would sit on top of the rotation rings.
+    if (mode !== 'select' || tool === 'rotate' || selection.length !== 1) return null;
+    const node = useDocument.getState().doc.nodes.find((n) => n.id === selection[0]);
+    const entry = node && this.entries.get(node.id);
+    return node && entry ? { node, entry } : null;
+  }
+
+  private knobPoint(knob: Knob, node: ShapeNode, mesh: THREE.Mesh): THREE.Vector3 {
+    mesh.updateMatrixWorld();
+    return mesh.localToWorld(
+      new THREE.Vector3(...(knob.sign.map((s, i) => (s * node.size[i]) / 2) as Vec3)),
+    );
+  }
+
+  /** Runs every frame so the knobs follow the camera and any drag in progress. */
+  private placeKnobs(): void {
+    const target = this.resizable();
+    this.sizeLabel.classList.add('hidden');
+    for (const knob of this.knobs) {
+      knob.element.classList.toggle('hidden', !target);
+      if (!target) continue;
+      const point = this.knobPoint(knob, target.node, target.entry.mesh);
+      // Seen end-on, the height axis has no length on screen and cannot be dragged.
+      if (knob.sign[2] > 0) {
+        const axis = Z.clone().applyQuaternion(target.entry.mesh.quaternion);
+        const view = this.camera.position.clone().sub(point).normalize();
+        knob.element.classList.toggle('hidden', Math.abs(axis.dot(view)) > 0.98);
+      }
+      const { x, y } = this.toScreen(point);
+      knob.element.style.left = `${x}px`;
+      knob.element.style.top = `${y}px`;
+
+      const gesture = this.gesture;
+      if (gesture?.kind === 'resize' && gesture.knob === knob) {
+        this.sizeLabel.classList.remove('hidden');
+        this.sizeLabel.textContent = `${gesture.size.join(' × ')} mm`;
+        this.sizeLabel.style.left = `${x}px`;
+        this.sizeLabel.style.top = `${y - 12}px`;
+      }
+    }
+  }
+
+  private onKnobDown(event: PointerEvent, knob: Knob): void {
+    const target = this.resizable();
+    if (event.button !== 0 || !target) return;
+    event.preventDefault();
+    const [start] = this.startsFor([target.node.id]);
+    const point = this.knobPoint(knob, target.node, target.entry.mesh);
+    const axis = Z.clone().applyQuaternion(start.quaternion);
+    let normal = axis;
+    if (knob.sign[2] > 0) {
+      // A plane that contains the height axis and faces the camera as much as possible.
+      const view = this.camera.position.clone().sub(point).normalize();
+      normal = view.addScaledVector(axis, -view.dot(axis)).normalize();
+    }
+    const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(normal, point);
+    this.aim(event);
+    const from = this.raycaster.ray.intersectPlane(plane, new THREE.Vector3());
+    if (!from) return;
+    this.orbit.enabled = false;
+    this.gizmo.detach();
+    this.gesture = {
+      kind: 'resize',
+      knob,
+      start,
+      plane,
+      from,
+      size: target.node.size,
+      position: target.node.position,
+    };
+  }
+
+  /** New size and centre for the pointer position; the opposite side stays where it is. */
+  private resize(event: PointerEvent, gesture: Extract<Gesture, { kind: 'resize' }>): void {
+    this.aim(event);
+    const to = this.raycaster.ray.intersectPlane(gesture.plane, new THREE.Vector3());
+    const entry = this.entries.get(gesture.start.id);
+    if (!to || !entry) return;
+    const { snap } = useEditor.getState();
+    const { node, position, quaternion } = gesture.start;
+    const moved = to.sub(gesture.from).applyQuaternion(quaternion.clone().invert());
+    const size = node.size.map((old, i) => {
+      const sign = gesture.knob.sign[i];
+      // The underside knobs only resize width and depth.
+      if (!sign || (i === 2 && sign < 0)) return old;
+      const wanted = old + sign * moved.getComponent(i);
+      return clean(Math.max(snap ? Math.round(wanted / snap) * snap : wanted, snap || 0.1));
+    }) as Vec3;
+    const shift = new THREE.Vector3(
+      ...(size.map((s, i) => (gesture.knob.sign[i] * (s - node.size[i])) / 2) as Vec3),
+    ).applyQuaternion(quaternion);
+    // An axis that did not change contributes nothing, so the underside stays put.
+    gesture.size = size;
+    gesture.position = position.clone().add(shift).toArray().map(clean) as Vec3;
+    entry.mesh.position.set(...gesture.position);
+    entry.mesh.scale.set(
+      size[0] / node.size[0],
+      size[1] / node.size[1],
+      size[2] / node.size[2],
+    );
+  }
+
+  private cancelGesture = (): void => {
+    this.gesture = undefined;
+    this.orbit.enabled = true;
+    this.pivot.visible = true;
+    this.sync();
+  };
 
   private onGizmoStart = (): void => {
     this.orbit.enabled = false;
@@ -507,6 +688,7 @@ export class SceneController {
 
   private onPointerMove = (event: PointerEvent): void => {
     const gesture = this.gesture;
+    if (gesture?.kind === 'resize') this.resize(event, gesture);
     if (gesture?.kind !== 'move') return;
     const travelled = Math.hypot(event.clientX - gesture.x, event.clientY - gesture.y);
     if (!gesture.moved && travelled < DRAG_THRESHOLD_PX) return;
@@ -526,6 +708,15 @@ export class SceneController {
     this.orbit.enabled = true;
     this.pivot.visible = true;
     if (!gesture || event.button !== 0) return;
+
+    if (gesture.kind === 'resize') {
+      const { size, position, start } = gesture;
+      if (String(size) !== String(start.node.size)) {
+        useDocument.getState().apply(mapNodes([start.id], (n) => ({ ...n, size, position })));
+      }
+      this.sync();
+      return;
+    }
 
     if (gesture.kind === 'move') {
       const delta = gesture.moved ? this.dragDelta(event, gesture) : null;

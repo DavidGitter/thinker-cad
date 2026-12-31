@@ -1,5 +1,5 @@
 import {
-  Blend, ClipboardPaste, Combine, Copy, CopyPlus, Download, FolderOpen, Group, Layers, Move3d,
+  ArrowDownToLine, Blend, ClipboardPaste, Combine, Copy, CopyPlus, Download, FolderOpen, Group, Layers, Move3d,
   Redo2, Rotate3d, Ruler, Save, Scaling, SquareDashedBottom, SquaresSubtract, Trash2, Undo2,
   Ungroup, Upload, type LucideIcon,
 } from 'lucide-react';
@@ -57,6 +57,15 @@ export function Toolbar({ onShowProjects }: { onShowProjects(): void }) {
       <Tool icon={ClipboardPaste} label="Paste" disabled={!clipboard.length} onClick={actions.paste} />
       <Tool icon={CopyPlus} label="Duplicate" disabled={!count} onClick={actions.duplicate} />
       <Tool icon={Trash2} label="Delete" disabled={!count} onClick={actions.deleteSelection} />
+      <button
+        className="btn flex items-center gap-1 py-1.5"
+        title="Place on ground (D)"
+        disabled={!count}
+        onClick={() => void actions.placeOnGround()}
+      >
+        <ArrowDownToLine size={16} />
+        Place on ground
+      </button>
       <Divider />
       <Tool icon={Group} label="Group" disabled={count < 2} onClick={() => void actions.groupSelection('group')} />
       <Tool icon={Ungroup} label="Ungroup" disabled={!hasGroup} onClick={actions.ungroupSelection} />

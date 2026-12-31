@@ -156,3 +156,54 @@ test('resize and rotate with the gizmo, then align', async ({ page }) => {
   await page.locator('aside').last().getByRole('heading', { name: '2 shapes' }).waitFor();
   await page.screenshot({ path: 'test-results/aligned.png' });
 });
+
+test('resize with the knobs and place on the ground', async ({ page }) => {
+  await shape(page, 'Box').click();
+  await expect(page.getByTestId('save-state')).toHaveText('Saved');
+
+  const drag = async (knob: string, dx: number, dy: number) => {
+    const at = (await page.getByTestId(`knob-${knob}`).boundingBox())!;
+    const [x, y] = [at.x + at.width / 2, at.y + at.height / 2];
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + dx, y + dy, { steps: 8 });
+    await page.screenshot({ path: 'test-results/knobs.png' });
+    await page.mouse.up();
+  };
+  const value = async (label: string) => Number(await field(page, label).inputValue());
+
+  // Right-hand edge: only the width changes, and the left side stays at -10.
+  await drag('1,0,-1', 60, 20);
+  const width = await value('Width');
+  expect(width).toBeGreaterThan(20);
+  await expect(field(page, 'Depth')).toHaveValue('20');
+  await expect(field(page, 'Height')).toHaveValue('20');
+  expect((await value('X')) - width / 2).toBeCloseTo(-10);
+
+  // A corner changes width and depth together.
+  await drag('1,-1,-1', 40, 40);
+  expect(await value('Depth')).not.toBe(20);
+  await expect(field(page, 'Height')).toHaveValue('20');
+
+  // The top knob changes the height and keeps the underside on the ground.
+  await drag('0,0,1', 0, -60);
+  const height = await value('Height');
+  expect(height).toBeGreaterThan(20);
+  expect((await value('Z')) - height / 2).toBeCloseTo(0);
+
+  await setField(page, 'Z', 55);
+  await page.getByRole('button', { name: 'Place on ground' }).click();
+  await expect(field(page, 'Z')).toHaveValue(String(height / 2));
+
+  // A tilted box rests on its lowest edge.
+  await setField(page, 'X', 45, 1);
+  await setField(page, 'Z', 80);
+  await page.keyboard.press('Escape');
+  await page.locator('body').click({ position: { x: 5, y: 5 } });
+  await page.keyboard.press('Control+a');
+  await page.keyboard.press('d');
+  await expect(field(page, 'Z')).not.toHaveValue('80');
+  const depth = await value('Depth');
+  expect(await value('Z')).toBeCloseTo(((depth + height) / 2) * Math.SQRT1_2, 3);
+  await page.screenshot({ path: 'test-results/tilted.png' });
+});

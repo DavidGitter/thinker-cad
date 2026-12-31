@@ -202,6 +202,22 @@ async function worldBounds(node: ShapeNode) {
   return boundsOf(positions, nodeMatrix(node));
 }
 
+/** Moves each selected shape straight down (or up) until its lowest point touches the ground. */
+export function placeOnGround() {
+  return guard('Place on ground', async () => {
+    const nodes = selectedNodes();
+    const boxes = await Promise.all(nodes.map(worldBounds));
+    const drop = new Map(nodes.map((n, i) => [n.id, boxes[i].min.z]));
+    if (boxes.every((b) => clean(b.min.z) === 0)) return;
+    apply(
+      mapNodes([...drop.keys()], (n) => ({
+        ...n,
+        position: [n.position[0], n.position[1], clean(n.position[2] - drop.get(n.id)!)],
+      })),
+    );
+  });
+}
+
 export function align(axis: 0 | 1 | 2, mode: AlignMode) {
   return guard('Align', async () => {
     const nodes = selectedNodes();
