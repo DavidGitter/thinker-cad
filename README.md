@@ -27,6 +27,14 @@ Then open http://localhost:8080. Workspaces and settings are stored as files in 
 `thinker-cad-data` volume and survive updates and restarts. There is no login, so the port is only
 open to your own computer.
 
+| To | Run |
+| --- | --- |
+| Update after `git pull` | `docker compose -f docker/compose.yaml up -d --build` |
+| See the logs, for example if it does not start | `docker compose -f docker/compose.yaml logs` |
+| Stop (your data is kept) | `docker compose -f docker/compose.yaml down` |
+
+Adding `-v` to `down` also deletes the volume with all workspaces.
+
 To keep the files in a folder instead, replace `data:/data` in `docker/compose.yaml` with for
 example `./data:/data` (that is `docker/data`). Create the folder first; it must be writable by user
 id 1000.
