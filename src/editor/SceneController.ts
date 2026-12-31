@@ -59,6 +59,7 @@ export class SceneController {
   private gizmo: TransformControls;
   private pivot = new THREE.Object3D();
   private grid = new THREE.Group();
+  private gridStep = 0;
   private ruler = new THREE.Group();
   private rulerPoints: THREE.Vector3[] = [];
   private rulerLabel = document.createElement('div');
@@ -84,7 +85,6 @@ export class SceneController {
     fill.position.set(-0.7, 0.5, 0.2);
     this.scene.add(new THREE.HemisphereLight('#ffffff', '#8a8f98', 1.4), sun, fill);
 
-    this.buildGrid();
     this.scene.add(this.grid, this.ruler, this.pivot);
 
     // Registered before the controls so it can claim presses on shapes first.
@@ -175,7 +175,13 @@ export class SceneController {
     this.cleanup.push(() => target.removeEventListener(type, handler as EventListener));
   }
 
-  private buildGrid(): void {
+  private buildGrid(step: number): void {
+    this.gridStep = step;
+    for (const child of [...this.grid.children] as THREE.LineSegments[]) {
+      child.geometry.dispose();
+      (child.material as THREE.Material).dispose();
+      this.grid.remove(child);
+    }
     const half = 100;
     const lines = (step: number, color: string) => {
       const points: number[] = [];
@@ -186,7 +192,7 @@ export class SceneController {
       geometry.setAttribute('position', new THREE.Float32BufferAttribute(points, 3));
       return new THREE.LineSegments(geometry, new THREE.LineBasicMaterial({ color }));
     };
-    const minor = lines(2, '#d5dde8');
+    const minor = lines(step, '#d5dde8');
     const major = lines(10, '#9fb0c7');
     minor.position.z = -0.04;
     major.position.z = -0.02;
@@ -197,7 +203,7 @@ export class SceneController {
 
   private sync(): void {
     const { doc } = useDocument.getState();
-    const { selection, workplane, mode } = useEditor.getState();
+    const { selection, workplane, mode, snap } = useEditor.getState();
 
     const present = new Set(doc.nodes.map((n) => n.id));
     for (const id of [...this.entries.keys()]) if (!present.has(id)) this.remove(id);
@@ -235,6 +241,10 @@ export class SceneController {
         this.loadGeometry(node, entry, doc.assets);
       }
     }
+
+    // One square is one snap step. Finer than 1 mm would be an unreadable mesh of lines.
+    const step = Math.max(snap, 1);
+    if (step !== this.gridStep) this.buildGrid(step);
 
     const normal = new THREE.Vector3(...workplane.normal);
     this.grid.position.set(...workplane.origin);
