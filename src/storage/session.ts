@@ -1,18 +1,26 @@
 import { pruneAssets } from '../document/serializer';
-import type { ShapeNode } from '../document/types';
+import type { Project, ShapeNode } from '../document/types';
 import { useDocument } from '../state/documentStore';
 import { GROUND, useEditor } from '../state/editorStore';
-import { getProject, saveProject } from './projectDatabase';
+import { getProject, saveProject, usesServer } from './projectDatabase';
 
 const AUTOSAVE_MS = 500;
 let timer: ReturnType<typeof setTimeout> | undefined;
+/** The latest save; each one waits for the one before, so an older state never lands last. */
+let saving = Promise.resolve();
 
-async function save(): Promise<void> {
+function save(): Promise<void> {
   clearTimeout(timer);
   timer = undefined;
   const { projectId, name, doc } = useDocument.getState();
+  const project = { id: projectId, name, doc: pruneAssets(doc), updatedAt: Date.now() };
+  saving = saving.then(() => write(project));
+  return saving;
+}
+
+async function write(project: Project): Promise<void> {
   try {
-    await saveProject({ id: projectId, name, doc: pruneAssets(doc), updatedAt: Date.now() });
+    await saveProject(project);
     if (!timer) useEditor.getState().set({ saveState: 'saved' });
   } catch (error) {
     useEditor.getState().set({ saveState: 'error' });
@@ -21,9 +29,7 @@ async function save(): Promise<void> {
 }
 
 /** Writes any pending change immediately. */
-export const flush = async () => {
-  if (timer) await save();
-};
+export const flush = () => (timer ? save() : saving);
 
 const usesImport = (node: ShapeNode): boolean =>
   node.kind === 'mesh' || (node.kind === 'group' && node.children.some(usesImport));
@@ -58,4 +64,10 @@ export function startAutosave(): void {
     timer = setTimeout(save, AUTOSAVE_MS);
   });
   window.addEventListener('pagehide', () => void flush());
+  // A server may not receive a large save once the page is gone, so ask before leaving.
+  window.addEventListener('beforeunload', (event) => {
+    if (!usesServer() || useEditor.getState().saveState === 'saved') return;
+    event.preventDefault();
+    void flush();
+  });
 }

@@ -1,6 +1,10 @@
 import type { PrimitiveKind, ShapeNode, Vec3 } from './types';
 
-export const newId = (): string => crypto.randomUUID();
+// Not crypto.randomUUID: browsers withhold it on plain http, as when opening the app over a LAN.
+export const newId = (): string =>
+  Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join(
+    '',
+  );
 
 export const PRIMITIVES: Record<PrimitiveKind, { label: string; color: string; size: Vec3 }> = {
   box: { label: 'Box', color: '#e5484d', size: [20, 20, 20] },

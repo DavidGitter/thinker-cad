@@ -15,6 +15,22 @@ npm run dev
 
 Then open http://localhost:5173.
 
+## Run with Docker
+
+Instead of installing Node, from the project folder:
+
+```sh
+docker compose -f docker/compose.yaml up -d --build
+```
+
+Then open http://localhost:8080. Workspaces and settings are stored as files in the
+`thinker-cad-data` volume and survive updates and restarts. There is no login, so the port is only
+open to your own computer.
+
+To keep the files in a folder instead, replace `data:/data` in `docker/compose.yaml` with for
+example `./data:/data` (that is `docker/data`). Create the folder first; it must be writable by user
+id 1000.
+
 ## Commands
 
 | Command | What it does |
@@ -27,8 +43,10 @@ Then open http://localhost:5173.
 
 ## Your data
 
-Workspaces are saved automatically in the browser's storage, so clearing site data deletes them.
-To keep or share one, download it as a `.tcad.json` file with the share button on the start page.
+Workspaces are saved automatically: with Docker in the volume, otherwise in the browser's storage,
+where clearing site data deletes them. The two are separate. To move, keep or share one, download it
+as a `.tcad.json` file with the share button on the start page, and open it elsewhere with the import
+button in the editor.
 
 Models can be imported and exported as STL, OBJ, 3MF and GLB.
 

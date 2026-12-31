@@ -14,11 +14,12 @@ export function pruneAssets(doc: Doc): Doc {
   return { nodes: doc.nodes, assets };
 }
 
-export function serialize(name: string, doc: Doc): string {
+export function serialize(name: string, doc: Doc, extra: object = {}): string {
   const { nodes, assets } = pruneAssets(doc);
   return JSON.stringify({
     format: FORMAT,
     version: VERSION,
+    ...extra,
     name,
     nodes,
     assets: Object.fromEntries(
