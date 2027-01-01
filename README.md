@@ -42,6 +42,12 @@ Open http://localhost:8080. Accounts, workspaces and settings are stored in the
 `thinker-cad-data` volume and survive updates and restarts. The port is only open to your own
 computer; put an HTTPS reverse proxy in front before opening it to others.
 
+To only build the image, without Compose, run this from the project folder:
+
+```sh
+docker build -f docker/Dockerfile -t thinker-cad .
+```
+
 To keep the files in a folder instead, replace `data:/data` in `docker/compose.yaml` with for
 example `./data:/data` (that is `docker/data`). Create the folder first; it must be writable by user
 id 1000.
