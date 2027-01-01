@@ -724,3 +724,24 @@ test('place on ground stacks onto the object beneath', async ({ page }) => {
   await page.locator('aside').last().getByRole('heading').first().waitFor();
   await page.screenshot({ path: 'test-results/stacked.png' });
 });
+
+test('the build plate can be resized and stays that way', async ({ page }) => {
+  const width = page.getByRole('spinbutton', { name: 'Plate' });
+  const depth = page.getByRole('spinbutton', { name: '×' });
+  await expect(width).toHaveValue('200');
+  await width.fill('300');
+  await width.press('Enter');
+  await depth.fill('5');
+  await depth.press('Enter');
+  // Kept within sensible limits.
+  await expect(depth).toHaveValue('20');
+  await depth.fill('125');
+  await depth.press('Enter');
+  await page.waitForTimeout(500);
+  await page.reload();
+  await expect(width).toHaveValue('300');
+  await expect(depth).toHaveValue('125');
+  await page.getByRole('button', { name: 'Home' }).click();
+  await page.waitForTimeout(1000);
+  await page.screenshot({ path: 'test-results/plate.png' });
+});

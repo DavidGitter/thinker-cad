@@ -9,6 +9,9 @@ export interface Workplane {
   normal: Vec3;
 }
 
+/** Limits for the width and depth of the build plate in mm. */
+export const PLATE = { min: 20, max: 1000 };
+
 export const GROUND: Workplane = { origin: [0, 0, 0], normal: [0, 0, 1] };
 
 interface EditorState {
@@ -17,7 +20,9 @@ interface EditorState {
   mode: Mode;
   /** Grid snapping step in mm; 0 turns it off. */
   snap: number;
-  /** Rotation snapping step in degrees; 0 turns it off. */
+  /** Size of the build plate in mm, along X and Y. */
+  plateWidth: number;
+  plateDepth: number;
   workplane: Workplane;
   clipboard: ShapeNode[];
   message: string;
@@ -33,6 +38,8 @@ export const useEditor = create<EditorState>()((set) => ({
   tool: 'translate',
   mode: 'select',
   snap: 1,
+  plateWidth: 200,
+  plateDepth: 200,
   workplane: GROUND,
   clipboard: [],
   message: '',

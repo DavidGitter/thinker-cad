@@ -2,7 +2,7 @@ import { useEditor } from '../state/editorStore';
 import { loadSettings, saveSettings } from './projectDatabase';
 
 /** The editor preferences that are kept between visits. */
-const KEYS = ['snap'] as const;
+const KEYS = ['snap', 'plateWidth', 'plateDepth'] as const;
 
 const report = (error: Error) => useEditor.getState().notify(`Settings: ${error.message}`);
 

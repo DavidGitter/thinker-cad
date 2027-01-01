@@ -1,6 +1,9 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
+import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js';
+import { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2.js';
+import { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeometry.js';
 import { addShape } from '../app/actions';
 import { hasFreeformEdges } from '../document/bevel';
 import {
@@ -173,7 +176,8 @@ export class SceneController {
   private gizmo: TransformControls;
   private pivot = new THREE.Object3D();
   private grid = new THREE.Group();
-  private gridStep = 0;
+  /** What the grid was last built for. */
+  private gridKey = '';
   private ruler = new THREE.Group();
   private rulerPoints: THREE.Vector3[] = [];
   private rulerLabel = document.createElement('div');
@@ -303,7 +307,9 @@ export class SceneController {
       view === 'fit'
         ? this.camera.position.clone().sub(this.orbit.target)
         : new THREE.Vector3(...directions[view]);
-    const distance = view === 'home' ? 260 : radius * 3.2;
+    const { plateWidth, plateDepth } = useEditor.getState();
+    // Home shows the whole plate.
+    const distance = view === 'home' ? 1.3 * Math.max(plateWidth, plateDepth) : radius * 3.2;
     const target = view === 'home' ? new THREE.Vector3() : center;
     this.orbit.target.copy(target);
     this.camera.position.copy(target).addScaledVector(direction.normalize(), distance);
@@ -319,18 +325,22 @@ export class SceneController {
     this.cleanup.push(() => target.removeEventListener(type, handler as EventListener));
   }
 
-  private buildGrid(step: number): void {
-    this.gridStep = step;
+  /** The build plate: fine lines per snap step, stronger ones every 10 mm, and its border. */
+  private buildGrid(step: number, width: number, depth: number): void {
     for (const child of [...this.grid.children] as THREE.LineSegments[]) {
       child.geometry.dispose();
       (child.material as THREE.Material).dispose();
       this.grid.remove(child);
     }
-    const half = 100;
+    const [x, y] = [width / 2, depth / 2];
     const lines = (step: number, color: string) => {
       const points: number[] = [];
-      for (let v = -half; v <= half; v += step) {
-        points.push(v, -half, 0, v, half, 0, -half, v, 0, half, v, 0);
+      // Counted outwards from the middle, so there is always a line through the origin.
+      for (let i = -Math.floor(x / step); i * step <= x; i++) {
+        points.push(i * step, -y, 0, i * step, y, 0);
+      }
+      for (let i = -Math.floor(y / step); i * step <= y; i++) {
+        points.push(-x, i * step, 0, x, i * step, 0);
       }
       const geometry = new THREE.BufferGeometry();
       geometry.setAttribute('position', new THREE.Float32BufferAttribute(points, 3));
@@ -338,16 +348,28 @@ export class SceneController {
     };
     const minor = lines(step, '#d5dde8');
     const major = lines(10, '#9fb0c7');
+    // Ordinary lines are one pixel wide whatever is asked for; these can be wider.
+    const corners = [-x, -y, x, -y, x, y, -x, y];
+    const border = new LineSegments2(
+      new LineSegmentsGeometry().setPositions(
+        [0, 1, 2, 3].flatMap((i) => {
+          const next = (i + 1) % 4;
+          return [corners[2 * i], corners[2 * i + 1], 0, corners[2 * next], corners[2 * next + 1], 0];
+        }),
+      ),
+      new LineMaterial({ color: '#5b7699', linewidth: 3 }),
+    );
     minor.position.z = -0.04;
     major.position.z = -0.02;
-    this.grid.add(minor, major);
+    border.position.z = -0.01;
+    this.grid.add(minor, major, border);
   }
 
   // ---- document → scene -------------------------------------------------
 
   private sync(): void {
     const { doc } = useDocument.getState();
-    const { selection, workplane, mode, snap } = useEditor.getState();
+    const { selection, workplane, mode, snap, plateWidth, plateDepth } = useEditor.getState();
 
     if (doc !== this.editedDoc || this.editing !== `${selection}|${mode}`) {
       this.valueEditor.close();
@@ -386,7 +408,11 @@ export class SceneController {
 
     // One square is one snap step. Finer than 1 mm would be an unreadable mesh of lines.
     const step = Math.max(snap, 1);
-    if (step !== this.gridStep) this.buildGrid(step);
+    const gridKey = `${step},${plateWidth},${plateDepth}`;
+    if (gridKey !== this.gridKey) {
+      this.gridKey = gridKey;
+      this.buildGrid(step, plateWidth, plateDepth);
+    }
 
     const normal = new THREE.Vector3(...workplane.normal);
     this.grid.position.set(...workplane.origin);

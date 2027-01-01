@@ -6,11 +6,13 @@ interface Props {
   min?: number;
   max?: number;
   step?: number;
+  /** Only as wide as its parts, for use in a row. */
+  compact?: boolean;
   onCommit(value: number): void;
 }
 
 /** Commits on Enter or blur so half-typed numbers never reach the model. */
-export function NumberField({ label, value, min = -Infinity, max = Infinity, step = 1, onCommit }: Props) {
+export function NumberField({ label, value, min = -Infinity, max = Infinity, step = 1, compact, onCommit }: Props) {
   const [draft, setDraft] = useState<string>();
 
   const commit = () => {
@@ -24,10 +26,10 @@ export function NumberField({ label, value, min = -Infinity, max = Infinity, ste
   };
 
   return (
-    <label className="flex items-center gap-2 text-xs">
-      <span className="w-12 shrink-0 text-slate-500">{label}</span>
+    <label className={`flex items-center text-xs ${compact ? 'gap-1' : 'gap-2'}`}>
+      <span className={compact ? '' : 'w-12 shrink-0 text-slate-500'}>{label}</span>
       <input
-        className="input w-full min-w-0"
+        className={`input ${compact ? 'w-16' : 'w-full min-w-0'}`}
         type="number"
         step={step}
         value={draft ?? value}

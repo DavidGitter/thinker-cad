@@ -1,5 +1,6 @@
 import { useDocument } from '../state/documentStore';
-import { GROUND, useEditor } from '../state/editorStore';
+import { GROUND, PLATE, useEditor } from '../state/editorStore';
+import { NumberField } from './NumberField';
 
 const HINTS = {
   workplane: 'Click a face to put the workplane there; click empty space to reset it.',
@@ -11,7 +12,7 @@ const HINTS = {
 
 export function StatusBar() {
   const count = useDocument((s) => s.doc.nodes.length);
-  const { snap, mode, message, saveState, workplane, set } = useEditor();
+  const { snap, plateWidth, plateDepth, mode, message, saveState, workplane, set } = useEditor();
 
   return (
     <footer className="flex items-center gap-4 border-t border-slate-200 bg-white px-3 py-1.5 text-xs">
@@ -22,6 +23,11 @@ export function StatusBar() {
           {[0.1, 0.5, 1, 2, 5, 10].map((v) => <option key={v} value={v}>{v} mm</option>)}
         </select>
       </label>
+      <div className="flex items-center gap-1">
+        <NumberField compact label="Plate" value={plateWidth} {...PLATE} step={10} onCommit={(plateWidth) => set({ plateWidth })} />
+        <NumberField compact label="×" value={plateDepth} {...PLATE} step={10} onCommit={(plateDepth) => set({ plateDepth })} />
+        mm
+      </div>
       {workplane !== GROUND && (
         <button className="btn" onClick={() => set({ workplane: GROUND })}>Reset workplane</button>
       )}
