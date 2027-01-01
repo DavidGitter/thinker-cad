@@ -7,7 +7,7 @@ import {
 import { nodeMatrix } from '../document/transform';
 import type { GroupOp, MeshAsset, ShapeNode, Vec3 } from '../document/types';
 import { bevelledBox, bevelledRevolve, roundEdges } from './primitives/bevelled';
-import { prism, pyramid, star, torus, triangle, wedge } from './primitives/solids';
+import { prism, pyramid, star, torus, triangle } from './primitives/solids';
 import { spurGear } from './primitives/gear';
 import { textContours } from './primitives/text';
 import { femaleThread, maleThread } from './primitives/thread';
@@ -117,10 +117,10 @@ function bevelOf(node: ShapeNode): { bevel: number; steps: number } {
   };
 }
 
-/** Cylinders, cones and rings: built round at the node's width, then stretched to its depth. */
+/** Cylinders, cones, rings and hemispheres: built round at the node's width, then stretched to its depth. */
 function revolved(
   kernel: Kernel,
-  node: Extract<ShapeNode, { kind: 'cylinder' | 'cone' | 'ring' }>,
+  node: Extract<ShapeNode, { kind: 'cylinder' | 'cone' | 'ring' | 'wedge' }>,
   { bevel, steps }: { bevel: number; steps: number },
   track: Track,
 ): Manifold {
@@ -129,14 +129,20 @@ function revolved(
   const low = -height / 2;
   const high = height / 2;
   let outline: [number, number][];
-  if (node.kind === 'ring') {
+  if (node.kind === 'wedge') {
+    // Half a circle standing on its flat side, as high as the shape.
+    outline = Array.from({ length: 65 }, (_, i) => {
+      const angle = (Math.PI * i) / 64;
+      return [outer * Math.cos(angle), low + height * Math.sin(angle)];
+    });
+  } else if (node.kind === 'ring') {
     const inner = outer - Math.min(node.thickness, Math.min(width, depth) / 2 - 0.01);
     outline = [[inner, low], [outer, low], [outer, high], [inner, high]];
   } else {
     const top = outer * (node.kind === 'cone' ? node.topRatio : 1);
     outline = [[-outer, low], [outer, low], [top, high], [-top, high]];
   }
-  return bevelledRevolve(kernel.wasm, outline, bevel, steps, node.sides, track);
+  return bevelledRevolve(kernel.wasm, outline, bevel, steps, node.kind === 'wedge' ? 64 : node.sides, track);
 }
 
 function unmirrored(kernel: Kernel, node: ShapeNode, track: Track): Manifold {
@@ -153,6 +159,7 @@ function unmirrored(kernel: Kernel, node: ShapeNode, track: Track): Manifold {
     case 'cylinder':
     case 'cone':
     case 'ring':
+    case 'wedge':
     {
       const bevel = bevelOf(node);
       const sharp = revolved(kernel, node, { bevel: 0, steps: 1 }, track);
@@ -168,8 +175,6 @@ function unmirrored(kernel: Kernel, node: ShapeNode, track: Track): Manifold {
       return fit(pyramid(kernel.wasm, node.sides, track), node.size, track);
     case 'triangle':
       return fit(triangle(kernel.wasm, track), node.size, track);
-    case 'wedge':
-      return fit(wedge(kernel.wasm, track), node.size, track);
     case 'polygon':
       return fit(prism(kernel.wasm, node.sides, track), node.size, track);
     case 'star':

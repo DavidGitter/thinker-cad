@@ -220,7 +220,6 @@ describe('more shapes', () => {
     const box = 20 * 20 * 12;
     expect(volume(shapeOf('pyramid', { size }))).toBeCloseTo(box / 3, 2);
     expect(volume(shapeOf('triangle', { size }))).toBeCloseTo(box / 2, 2);
-    expect(volume(shapeOf('wedge', { size }))).toBeCloseTo(box / 2, 2);
     // A hexagon covers three quarters of the rectangle around it.
     expect(volume(shapeOf('polygon', { size }))).toBeCloseTo(box * 0.75, 2);
     // Ring area times tube area: 2π·7.5 × π·2.5².
@@ -229,13 +228,25 @@ describe('more shapes', () => {
     expect(donut).toBeLessThan(2 * Math.PI * 7.5 * Math.PI * 2.5 ** 2 * 1.02);
   });
 
+  it('a hemisphere is a ball cut in half', () => {
+    const half = createPrimitive('wedge');
+    expect(half.size).toEqual([20, 20, 10]);
+    const ball = (4 / 3) * Math.PI * 10 ** 3;
+    expect(volume(half)).toBeGreaterThan((ball / 2) * 0.99);
+    expect(volume(half)).toBeLessThan(ball / 2);
+    sizeOf(half).forEach((s, i) => expect(s).toBeCloseTo(half.size[i], 2));
+    const rounded = { ...half, bevel: 1 };
+    expect(volume(rounded)).toBeLessThan(volume(half));
+    sizeOf(rounded).forEach((s, i) => expect(s).toBeCloseTo(half.size[i], 0));
+  });
+
   it('a star with deeper notches is smaller', () => {
     expect(volume(shapeOf('star', { innerRatio: 0.2 }))).toBeLessThan(
       volume(shapeOf('star', { innerRatio: 0.8 })),
     );
   });
 
-  it.each(['pyramid', 'triangle', 'wedge', 'polygon', 'star'] as const)('bevels a %s', (kind) => {
+  it.each(['pyramid', 'triangle', 'polygon', 'star'] as const)('bevels a %s', (kind) => {
     const node = shapeOf(kind, { size: [20, 20, 10] });
     const rounded = { ...node, bevel: 0.5 };
     expect(volume(rounded)).toBeLessThan(volume(node));

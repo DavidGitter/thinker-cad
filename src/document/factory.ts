@@ -16,7 +16,8 @@ export const PRIMITIVES: Record<PrimitiveKind, { label: string; color: string; s
   torus: { label: 'Torus', color: '#0fa3a3', size: [20, 20, 5] },
   pyramid: { label: 'Pyramid', color: '#e8b10c', size: [20, 20, 20] },
   triangle: { label: 'Triangle', color: '#5b6ee1', size: [20, 17.32, 10] },
-  wedge: { label: 'Half cube', color: '#a0622d', size: [20, 20, 20] },
+  // A hemisphere. The key is from its first form and stays so that saved projects load.
+  wedge: { label: 'Hemisphere', color: '#a0622d', size: [20, 20, 10] },
   polygon: { label: 'Polygon', color: '#7cb518', size: [20, 17.32, 10] },
   star: { label: 'Star', color: '#f76808', size: [20, 20, 5] },
   maleThread: { label: 'Male thread', color: '#78879b', size: [10, 10, 20] },

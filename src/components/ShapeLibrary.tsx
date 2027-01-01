@@ -1,11 +1,16 @@
 import {
   Bolt, Box, Circle, Cog, Screw, CircleDot, Cone, Cylinder, Hexagon, Pyramid, Star, Torus, Triangle,
-  TriangleRight, Type,
+  Type, createLucideIcon,
 } from 'lucide-react';
 import { addShape } from '../app/actions';
 import { PRIMITIVES } from '../document/factory';
 import type { PrimitiveKind } from '../document/types';
 import { SHAPE_DRAG_TYPE } from '../editor/SceneController';
+
+/** A flat half disc, drawn like the other icons. */
+const HalfBall = createLucideIcon('half-ball', [
+  ['path', { d: 'M2 17a10 10 0 0 1 20 0Z', key: 'half-ball' }],
+]);
 
 const ICONS = {
   box: Box,
@@ -16,7 +21,7 @@ const ICONS = {
   torus: Torus,
   pyramid: Pyramid,
   triangle: Triangle,
-  wedge: TriangleRight,
+  wedge: HalfBall,
   polygon: Hexagon,
   star: Star,
   maleThread: Screw,

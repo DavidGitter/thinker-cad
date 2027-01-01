@@ -19,7 +19,7 @@ const inspector = (page: Page) => page.getByTestId('inspector');
 const field = (page: Page, label: string, nth = 0) =>
   inspector(page).locator('label', { hasText: label }).nth(nth).locator('input');
 const shape = (page: Page, name: string) =>
-  page.locator('aside').first().getByRole('button', { name });
+  page.locator('aside').first().getByRole('button', { name, exact: true });
 
 async function setField(page: Page, label: string, value: number, nth = 0) {
   await field(page, label, nth).fill(String(value));
@@ -520,7 +520,7 @@ test('dragging a corner of a merged shape leaves the other side alone', async ({
 
 test('the additional shapes can be added and configured', async ({ page }) => {
   // The torus last, so that it is still selected further down.
-  const names = ['Pyramid', 'Triangle', 'Half cube', 'Polygon', 'Star', 'Torus'];
+  const names = ['Pyramid', 'Triangle', 'Hemisphere', 'Polygon', 'Star', 'Torus'];
   for (const name of names) await shape(page, name).click();
   await expect(count(page)).toHaveText('6 objects');
   const input = (name: string) => inspector(page).getByRole('textbox', { name, exact: true });
@@ -559,7 +559,7 @@ test('threads are set up by metric size or by hand', async ({ page }) => {
   await inspector(page).getByLabel('Outside').selectOption('round');
   await expect(field(page, 'Width')).toHaveValue('10');
 
-  await page.locator('aside').first().getByRole('button', { name: 'Male thread', exact: true }).click();
+  await shape(page, 'Male thread').click();
   await input('Pitch').fill('2');
   await input('Pitch').press('Enter');
   await expect(size).toHaveValue('');
@@ -681,4 +681,14 @@ test('each axis keeps its own angle while turning', async ({ page }) => {
   await page.getByRole('button', { name: 'Fit' }).click();
   await page.waitForTimeout(1000);
   await page.screenshot({ path: 'test-results/rings.png' });
+});
+
+test('a hemisphere looks like a dome', async ({ page }) => {
+  await shape(page, 'Hemisphere').click();
+  await expect(field(page, 'Height')).toHaveValue('10');
+  await expect(inspector(page).getByRole('textbox', { name: 'Bevel', exact: true })).toHaveValue('0');
+  await expect(page.getByTestId('save-state')).toHaveText('Saved');
+  await page.getByRole('button', { name: 'Front', exact: true }).click();
+  await page.waitForTimeout(1000);
+  await page.screenshot({ path: 'test-results/dome.png' });
 });

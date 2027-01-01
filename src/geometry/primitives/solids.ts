@@ -40,17 +40,6 @@ export const triangle = (wasm: ManifoldToplevel, track: Track) =>
 export const star = (wasm: ManifoldToplevel, points: number, innerRatio: number, track: Track) =>
   extrude(wasm, starOutline(points, innerRatio), track);
 
-export const wedge = (wasm: ManifoldToplevel, track: Track) =>
-  track(
-    wasm.Manifold.hull(
-      [-1, 1].flatMap((y) => [
-        [-1, y, -1],
-        [1, y, -1],
-        [-1, y, 1],
-      ]) as [number, number, number][],
-    ),
-  );
-
 /** A circle of the tube's width and the shape's height, swept around the middle. */
 export function torus(
   wasm: ManifoldToplevel,

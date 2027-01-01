@@ -78,7 +78,7 @@ test('an ended session asks for the password again and then saves', async ({ pag
   await page.getByRole('button', { name: 'Open Admin plan' }).click();
   await expect(page.getByTestId('object-count')).toHaveText('1 object');
   await context.clearCookies();
-  await page.locator('aside').first().getByRole('button', { name: 'Sphere' }).click();
+  await page.locator('aside').first().getByRole('button', { name: 'Sphere', exact: true }).click();
   await expect(page.getByRole('dialog')).toContainText('Your session ended');
   await signIn(page, ...ADMIN);
   await expect(page.getByRole('dialog')).toBeHidden();
