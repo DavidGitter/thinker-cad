@@ -18,7 +18,6 @@ interface EditorState {
   /** Grid snapping step in mm; 0 turns it off. */
   snap: number;
   /** Rotation snapping step in degrees; 0 turns it off. */
-  angleSnap: number;
   workplane: Workplane;
   clipboard: ShapeNode[];
   message: string;
@@ -34,7 +33,6 @@ export const useEditor = create<EditorState>()((set) => ({
   tool: 'translate',
   mode: 'select',
   snap: 1,
-  angleSnap: 15,
   workplane: GROUND,
   clipboard: [],
   message: '',

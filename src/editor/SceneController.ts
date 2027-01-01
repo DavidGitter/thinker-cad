@@ -7,6 +7,9 @@ import {
   BACKGROUND, createGeometry, createLights, createMaterial, styleMaterial,
 } from './appearance';
 import { AxisButtons } from './AxisButtons';
+import {
+  angleAbout, RING_RADIUS, RotationRings, stepAt, wrapDegrees, type Axis, type RingHit,
+} from './RotationRings';
 import { ValueEditor, type Field } from './ValueEditor';
 import { boundsOf, clean, toQuaternion, toRotation } from '../document/transform';
 import type { PrimitiveKind, ShapeNode, Vec3 } from '../document/types';
@@ -32,8 +35,30 @@ interface Start {
   quaternion: THREE.Quaternion;
 }
 
+/** Several shapes being turned together about one point. */
+interface Turn {
+  axis: Axis;
+  centre: THREE.Vector3;
+  starts: Start[];
+}
+
 type Gesture =
   | { kind: 'click'; x: number; y: number }
+  | {
+      kind: 'rotate';
+      x: number;
+      y: number;
+      moved: boolean;
+      turn: Turn;
+      step: number;
+      /** The angle shown when the drag began, and how far it has got since (degrees). */
+      from: number;
+      degrees: number;
+      /** Where the pointer last was on the ring; unused if the ring is seen edge on. */
+      angle?: number;
+      /** For a ring seen edge on: degrees per pixel along the screen. */
+      slope: THREE.Vector2;
+    }
   /** Shift held: a drag draws a selection rectangle, a mere click toggles the shape under it. */
   | { kind: 'box'; x: number; y: number; id?: string; moved: boolean }
   | {
@@ -58,6 +83,12 @@ type Gesture =
       moved: boolean;
     };
 
+/** The direction, in the world, of the side of a shape that currently counts as its height. */
+function upOf(quaternion: THREE.Quaternion): THREE.Vector3 {
+  const { up, direction } = frameOf(quaternion);
+  return new THREE.Vector3().setComponent(up, direction).applyQuaternion(quaternion);
+}
+
 /** Highest point of a shape's (rotated) bounding box. */
 function topOf({ node, quaternion }: Start): number {
   const reach = node.size.reduce((sum, size, axis) => {
@@ -69,8 +100,40 @@ function topOf({ node, quaternion }: Start): number {
 
 interface Knob {
   element: HTMLDivElement;
-  /** Which side of the shape it sits on, per local axis. 0 means that axis is not resized. */
+  /**
+   * Where it sits as seen in the world: two level directions and up. 0 means that direction is
+   * not resized. `localSign` maps this onto the sides of a turned shape.
+   */
   sign: Vec3;
+}
+
+interface Frame {
+  /** The shape's axis that is closest to vertical, and whether it points up (1) or down (-1). */
+  up: number;
+  direction: 1 | -1;
+  /** The two other axes. */
+  level: [number, number];
+}
+
+/** Which way round a turned shape is currently standing. */
+function frameOf(quaternion: THREE.Quaternion): Frame {
+  const rise = (axis: number) =>
+    new THREE.Vector3().setComponent(axis, 1).applyQuaternion(quaternion).z;
+  // At a tie, as at 45°, the shape's own height wins.
+  const up = [2, 0, 1].reduce((best, axis) =>
+    Math.abs(rise(axis)) > Math.abs(rise(best)) + 1e-6 ? axis : best,
+  );
+  const level = [0, 1, 2].filter((axis) => axis !== up) as [number, number];
+  return { up, direction: rise(up) < 0 ? -1 : 1, level };
+}
+
+/** A position given as (level, level, up), in the shape's own axes. */
+function toLocal([a, b, c]: Vec3, { up, direction, level }: Frame): Vec3 {
+  const local: Vec3 = [0, 0, 0];
+  local[level[0]] = a;
+  local[level[1]] = b;
+  local[up] = c * direction;
+  return local;
 }
 
 /** Corners and edge midpoints of the underside resize width and depth; the top one, height. */
@@ -121,7 +184,10 @@ export class SceneController {
   /** Width, depth and height written along the edges of the selected shape. */
   private dimensions = [0, 1, 2].map(() => document.createElement('button'));
   private axisButtons: AxisButtons;
+  private rings: RotationRings;
   private valueEditor: ValueEditor;
+  /** How far a ring has been dragged, in degrees. */
+  private swept = 0;
   private selectionBox = document.createElement('div');
   /** What the value editor was opened for; it is dropped if any of this changes. */
   private editing = '';
@@ -151,6 +217,7 @@ export class SceneController {
     this.scene.add(...createLights());
 
     this.scene.add(this.grid, this.ruler, this.pivot);
+    this.rings = new RotationRings(host, this.scene, (axis, degrees) => this.typeAngle(axis, degrees));
 
     // Registered before the controls so it can claim presses on shapes first.
     this.listen(this.renderer.domElement, 'pointerdown', this.onPointerDown);
@@ -200,6 +267,7 @@ export class SceneController {
       this.placeKnobs();
       this.placeDimensions();
       this.placeAxisButtons();
+      this.placeRings();
     });
   }
 
@@ -214,6 +282,7 @@ export class SceneController {
     this.rulerLabel.remove();
     this.dimensions.forEach((label) => label.remove());
     this.axisButtons.dispose();
+    this.rings.dispose();
     this.selectionBox.remove();
     this.valueEditor.close();
     this.knobs.forEach((k) => k.element.remove());
@@ -383,9 +452,10 @@ export class SceneController {
   }
 
   private attachGizmo(): void {
-    const { selection, tool, mode, angleSnap } = useEditor.getState();
+    const { selection, tool, mode } = useEditor.getState();
     const starts = this.startsFor(selection);
-    if (!starts.length || mode !== 'select') {
+    // Turning has rings of its own.
+    if (!starts.length || mode !== 'select' || tool !== 'translate') {
       this.gizmo.detach();
       return;
     }
@@ -397,9 +467,164 @@ export class SceneController {
       center.getCenter(this.pivot.position);
       this.pivot.quaternion.identity();
     }
-    this.gizmo.setMode(tool);
-    this.gizmo.setRotationSnap(angleSnap ? THREE.MathUtils.degToRad(angleSnap) : null);
     this.gizmo.attach(this.pivot);
+  }
+
+  // ---- rotation rings ---------------------------------------------------
+
+  private turnFor(axis: Axis): Turn | null {
+    const starts = this.startsFor(useEditor.getState().selection);
+    if (!starts.length) return null;
+    const centre =
+      starts.length === 1
+        ? starts[0].position.clone()
+        : new THREE.Box3().setFromPoints(starts.map((s) => s.position)).getCenter(new THREE.Vector3());
+    return { axis, centre, starts };
+  }
+
+  /** The angle a ring's box shows. Several shapes have none in common, so it starts at 0. */
+  private angleOf(turn: Turn): number {
+    return turn.starts.length === 1 ? angleAbout(turn.axis, turn.starts[0].quaternion) : 0;
+  }
+
+  /** Where each shape ends up after turning by `degrees`. */
+  private turned({ axis, centre, starts }: Turn, degrees: number) {
+    const turn = new THREE.Quaternion().setFromAxisAngle(
+      new THREE.Vector3().setComponent(axis, 1),
+      THREE.MathUtils.degToRad(degrees),
+    );
+    return starts.map(({ id, position, quaternion }) => ({
+      id,
+      position: position.clone().sub(centre).applyQuaternion(turn).add(centre),
+      quaternion: turn.clone().multiply(quaternion),
+    }));
+  }
+
+  private applyTurn(turn: Turn, degrees: number): void {
+    const result = new Map(
+      this.turned(turn, degrees).map(({ id, position, quaternion }) => [
+        id,
+        { position: position.toArray().map(clean) as Vec3, rotation: toRotation(quaternion) },
+      ]),
+    );
+    useDocument
+      .getState()
+      .apply(mapNodes([...result.keys()], (n) => ({ ...n, ...result.get(n.id) }) as ShapeNode));
+  }
+
+  private typeAngle(axis: Axis, degrees: number): void {
+    const turn = this.turnFor(axis);
+    if (!turn) return;
+    const change = wrapDegrees(degrees - this.angleOf(turn));
+    if (change) this.applyTurn(turn, change);
+  }
+
+  private placeRings(): void {
+    const { tool, mode } = useEditor.getState();
+    const turns = [0, 1, 2].map((axis) => this.turnFor(axis as Axis));
+    const moving = this.gesture?.kind === 'move' && this.gesture.moved;
+    if (tool !== 'rotate' || mode !== 'select' || moving || !turns[0]) {
+      this.rings.hide();
+      return;
+    }
+    const dragged = this.gesture?.kind === 'rotate' ? this.gesture : undefined;
+    const angles = turns.map((turn) => {
+      if (!dragged) return this.angleOf(turn!);
+      // While dragging, show the angle the shapes are at now.
+      const [first] = this.turned(dragged.turn, dragged.degrees);
+      return turn!.starts.length === 1
+        ? angleAbout(turn!.axis, first.quaternion)
+        : turn!.axis === dragged.turn.axis
+          ? wrapDegrees(dragged.degrees)
+          : 0;
+    });
+    this.rings.place(
+      turns[0].centre,
+      this.camera,
+      angles,
+      dragged && { axis: dragged.turn.axis, step: dragged.step },
+    );
+  }
+
+  /** The pointer's direction around the ring's axis, in degrees. */
+  private angleOnRing(event: PointerEvent, { axis, centre }: Turn): number | undefined {
+    this.aim(event);
+    const normal = new THREE.Vector3().setComponent(axis, 1);
+    const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(normal, centre);
+    const point = this.raycaster.ray.intersectPlane(plane, new THREE.Vector3())?.sub(centre);
+    if (!point) return;
+    return THREE.MathUtils.radToDeg(
+      Math.atan2(point.getComponent((axis + 2) % 3), point.getComponent((axis + 1) % 3)),
+    );
+  }
+
+  private grabRing(event: PointerEvent, hit: RingHit): void {
+    const turn = this.turnFor(hit.axis);
+    if (!turn) return;
+    const axis = new THREE.Vector3().setComponent(hit.axis, 1);
+    const edgeOn = Math.abs(this.raycaster.ray.direction.dot(axis)) < 0.25;
+    // Which way on screen the grabbed point of the ring moves, and how fast.
+    const arm = hit.point.clone().sub(turn.centre);
+    const from = this.toScreen(hit.point);
+    const to = this.toScreen(hit.point.clone().addScaledVector(axis.clone().cross(arm), 0.01));
+    const along = new THREE.Vector2(to.x - from.x, to.y - from.y);
+    this.orbit.enabled = false;
+    this.gesture = {
+      kind: 'rotate',
+      x: event.clientX,
+      y: event.clientY,
+      moved: false,
+      turn,
+      step: hit.step,
+      from: this.angleOf(turn),
+      degrees: 0,
+      angle: edgeOn ? undefined : this.angleOnRing(event, turn),
+      slope: along.setLength(THREE.MathUtils.radToDeg(1 / RING_RADIUS)),
+    };
+    // Where the pointer has been, before snapping.
+    this.swept = 0;
+  }
+
+  /** How far the pointer is from the ring's centre, in the ring's own pixels. */
+  private reach(event: PointerEvent, gesture: Extract<Gesture, { kind: 'rotate' }>): number {
+    const { axis, centre } = gesture.turn;
+    this.aim(event);
+    if (gesture.angle !== undefined) {
+      const normal = new THREE.Vector3().setComponent(axis, 1);
+      const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(normal, centre);
+      const point = this.raycaster.ray.intersectPlane(plane, new THREE.Vector3());
+      if (point) return point.distanceTo(centre) / this.rings.pixel;
+    }
+    // Seen edge on, the ring has no inside; the distance on screen has to do.
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    const at = this.toScreen(centre);
+    return Math.hypot(event.clientX - rect.left - at.x, event.clientY - rect.top - at.y);
+  }
+
+  private dragRing(event: PointerEvent, gesture: Extract<Gesture, { kind: 'rotate' }>): void {
+    const travelled = Math.hypot(event.clientX - gesture.x, event.clientY - gesture.y);
+    if (!gesture.moved && travelled < DRAG_THRESHOLD_PX) return;
+    gesture.moved = true;
+    if (gesture.angle === undefined) {
+      this.swept = gesture.slope.dot(
+        new THREE.Vector2(event.clientX - gesture.x, event.clientY - gesture.y),
+      );
+    } else {
+      const angle = this.angleOnRing(event, gesture.turn);
+      if (angle === undefined) return;
+      // Added up step by step, so that going past 180° does not jump.
+      this.swept += wrapDegrees(angle - gesture.angle);
+      gesture.angle = angle;
+    }
+    gesture.step = stepAt(this.reach(event, gesture));
+    // The resulting angle lands on a step: 0, 45, 90… near the ring, whole degrees further out.
+    const wanted = Math.round((gesture.from + this.swept) / gesture.step) * gesture.step;
+    gesture.degrees = clean(wanted - gesture.from);
+    for (const { id, position, quaternion } of this.turned(gesture.turn, gesture.degrees)) {
+      const mesh = this.entries.get(id)?.mesh;
+      mesh?.position.copy(position);
+      mesh?.quaternion.copy(quaternion);
+    }
   }
 
   /** Move handles sit above the selection so the body stays free for direct dragging. */
@@ -493,8 +718,9 @@ export class SceneController {
 
   private knobPoint(knob: Knob, node: ShapeNode, mesh: THREE.Mesh): THREE.Vector3 {
     mesh.updateMatrixWorld();
+    const sign = toLocal(knob.sign, frameOf(mesh.quaternion));
     return mesh.localToWorld(
-      new THREE.Vector3(...(knob.sign.map((s, i) => (s * node.size[i]) / 2) as Vec3)),
+      new THREE.Vector3(...(sign.map((s, i) => (s * node.size[i]) / 2) as Vec3)),
     );
   }
 
@@ -507,7 +733,7 @@ export class SceneController {
       const point = this.knobPoint(knob, target.node, target.entry.mesh);
       // Seen end-on, the height axis has no length on screen and cannot be dragged.
       if (knob.sign[2] > 0) {
-        const axis = Z.clone().applyQuaternion(target.entry.mesh.quaternion);
+        const axis = upOf(target.entry.mesh.quaternion);
         const view = this.camera.position.clone().sub(point).normalize();
         knob.element.classList.toggle('hidden', Math.abs(axis.dot(view)) > 0.98);
       }
@@ -518,9 +744,9 @@ export class SceneController {
   }
 
   private placeDimensions(): void {
-    const { selection, mode } = useEditor.getState();
+    const { selection, mode, tool } = useEditor.getState();
     const node =
-      mode === 'select' && selection.length === 1
+      mode === 'select' && tool !== 'rotate' && selection.length === 1
         ? useDocument.getState().doc.nodes.find((n) => n.id === selection[0])
         : undefined;
     const mesh = node && this.entries.get(node.id)?.mesh;
@@ -533,14 +759,15 @@ export class SceneController {
     }
     mesh.updateMatrixWorld();
     const eye = mesh.worldToLocal(this.camera.position.clone());
-    const nearX = eye.x < 0 ? -1 : 1;
-    const nearY = eye.y < 0 ? -1 : 1;
+    const frame = frameOf(mesh.quaternion);
+    const [first, second] = frame.level;
+    const nearFirst = eye.getComponent(first) < 0 ? -1 : 1;
+    const nearSecond = eye.getComponent(second) < 0 ? -1 : 1;
     // For each axis, the edge running along it: the near underside ones, and a side corner.
-    const edges: Vec3[] = [
-      [0, nearY, -1],
-      [nearX, 0, -1],
-      [-nearX, nearY, 0],
-    ];
+    const edges: Vec3[] = [];
+    edges[first] = toLocal([0, nearSecond, -1], frame);
+    edges[second] = toLocal([nearFirst, 0, -1], frame);
+    edges[frame.up] = toLocal([-nearFirst, nearSecond, 0], frame);
     const size = this.gesture?.kind === 'resize' ? this.gesture.size : node.size;
     const onScreen = (local: Vec3) =>
       this.toScreen(
@@ -573,7 +800,7 @@ export class SceneController {
         [outX, outY] = [-outX, -outY];
       }
       // The underside edges have a knob in the middle to stay clear of.
-      const gap = axis === 2 ? 5 : 11;
+      const gap = axis === frame.up ? 5 : 11;
       const reach =
         gap + (Math.abs(outX) * label.offsetWidth + Math.abs(outY) * label.offsetHeight) / 2;
       label.style.left = `${middle.x + outX * reach}px`;
@@ -588,7 +815,7 @@ export class SceneController {
     event.preventDefault();
     const [start] = this.startsFor([target.node.id]);
     const point = this.knobPoint(knob, target.node, target.entry.mesh);
-    const axis = Z.clone().applyQuaternion(start.quaternion);
+    const axis = upOf(start.quaternion);
     let normal = axis;
     if (knob.sign[2] > 0) {
       // A plane that contains the height axis and faces the camera as much as possible.
@@ -628,14 +855,19 @@ export class SceneController {
     const { snap } = useEditor.getState();
     const { node, position, quaternion } = gesture.start;
     const moved = to.sub(gesture.from).applyQuaternion(quaternion.clone().invert());
+    const frame = frameOf(quaternion);
+    const sides = toLocal(gesture.knob.sign, frame);
     let size = node.size.map((old, i) => {
-      const sign = gesture.knob.sign[i];
-      // The underside knobs only resize width and depth.
-      if (!sign || (i === 2 && sign < 0)) return old;
-      const wanted = old + sign * moved.getComponent(i);
+      const sign = sides[i];
+      // The underside knobs only resize the level sides.
+      if (!sign || (i === frame.up && gesture.knob.sign[2] < 0)) return old;
+      const change = sign * moved.getComponent(i);
+      // A side the pointer has not moved keeps its exact size, even one that is off the grid.
+      if (Math.abs(change) < (snap || 0.1) / 2) return old;
+      const wanted = old + change;
       return clean(Math.max(snap ? Math.round(wanted / snap) * snap : wanted, snap || 0.1));
     }) as Vec3;
-    const sign = [...gesture.knob.sign] as Vec3;
+    const sign = [...sides] as Vec3;
     if (event.shiftKey) {
       // Keep the proportions, following whichever dragged side changed the most.
       const factor = size
@@ -643,7 +875,7 @@ export class SceneController {
         .reduce((a, b) => (Math.abs(b - 1) > Math.abs(a - 1) ? b : a));
       size = node.size.map((s) => clean(s * factor)) as Vec3;
       // Height grows upwards, so the shape stays on its surface.
-      sign[2] = 1;
+      sign[frame.up] = frame.direction;
     }
     gesture.size = size;
     gesture.position = anchored(node, position, quaternion, sign, size);
@@ -668,7 +900,7 @@ export class SceneController {
     this.editedDoc = useDocument.getState().doc;
   }
 
-  /** Lets one size be typed. Width and depth grow about the centre, height upwards. */
+  /** Lets one size be typed. Level sides grow about the centre, the upright one upwards. */
   private editSize(axis: number): void {
     const { selection } = useEditor.getState();
     const [start] = this.startsFor(selection);
@@ -684,7 +916,8 @@ export class SceneController {
         if (value === undefined) return;
         const size = [...node.size] as Vec3;
         size[axis] = clean(Math.max(value, 0.01));
-        const position = anchored(node, start.position, start.quaternion, [0, 0, 1], size);
+        const upwards = toLocal([0, 0, 1], frameOf(start.quaternion));
+        const position = anchored(node, start.position, start.quaternion, upwards, size);
         useDocument.getState().apply(mapNodes([node.id], (n) => ({ ...n, size, position })));
       },
     );
@@ -751,34 +984,16 @@ export class SceneController {
 
   /** The nodes as they would be if the gizmo were released now. */
   private gizmoResult(): Map<string, Partial<ShapeNode>> {
-    const { tool, snap } = useEditor.getState();
-    const result = new Map<string, Partial<ShapeNode>>();
+    const { snap } = useEditor.getState();
     const snapped = (v: number) => clean(snap ? Math.round(v / snap) * snap : v);
     const delta = this.pivot.position.clone().sub(this.pivotStart.position);
     delta.set(snapped(delta.x), snapped(delta.y), snapped(delta.z));
-    const turn = this.pivot.quaternion
-      .clone()
-      .multiply(this.pivotStart.quaternion.clone().invert());
-
-    for (const { id, position, quaternion } of this.gizmoStarts) {
-      if (tool === 'translate') {
-        result.set(id, {
-          position: position.clone().add(delta).toArray().map(clean) as Vec3,
-        });
-      } else {
-        result.set(id, {
-          position: position
-            .clone()
-            .sub(this.pivotStart.position)
-            .applyQuaternion(turn)
-            .add(this.pivotStart.position)
-            .toArray()
-            .map(clean) as Vec3,
-          rotation: toRotation(turn.clone().multiply(quaternion)),
-        });
-      }
-    }
-    return result;
+    return new Map(
+      this.gizmoStarts.map(({ id, position }) => [
+        id,
+        { position: position.clone().add(delta).toArray().map(clean) as Vec3 },
+      ]),
+    );
   }
 
   private onGizmoChange = (): void => {
@@ -787,7 +1002,6 @@ export class SceneController {
       const entry = this.entries.get(id);
       if (!entry) continue;
       if (patch.position) entry.mesh.position.set(...patch.position);
-      if (patch.rotation) entry.mesh.quaternion.copy(toQuaternion(patch.rotation));
     }
   };
 
@@ -859,9 +1073,16 @@ export class SceneController {
 
   private onPointerDown = (event: PointerEvent): void => {
     this.valueEditor.commit();
+    // A press in the view does not move the focus by itself, and a typed angle applies on blur.
+    if (document.activeElement instanceof HTMLInputElement) document.activeElement.blur();
     if (event.button !== 0 || this.gizmo?.axis) return;
     const { mode, selection, select } = useEditor.getState();
     this.aim(event);
+    const ring = this.rings.pick(this.raycaster);
+    if (ring) {
+      this.grabRing(event, ring);
+      return;
+    }
     const hit = this.hitShape();
     const picking = mode !== 'workplane' && mode !== 'ruler';
     if (picking && event.shiftKey) {
@@ -908,6 +1129,15 @@ export class SceneController {
 
   private onPointerMove = (event: PointerEvent): void => {
     const gesture = this.gesture;
+    if (!gesture) {
+      this.aim(event);
+      const ring = event.target === this.renderer.domElement ? this.rings.pick(this.raycaster) : undefined;
+      this.rings.highlight(ring);
+      if (useEditor.getState().tool === 'rotate') {
+        this.renderer.domElement.style.cursor = ring ? 'grab' : '';
+      }
+    }
+    if (gesture?.kind === 'rotate') this.dragRing(event, gesture);
     if (gesture?.kind === 'resize') this.resize(event, gesture);
     if (gesture?.kind === 'box') this.drawSelectionBox(event, gesture);
     if (gesture?.kind !== 'move') return;
@@ -934,6 +1164,13 @@ export class SceneController {
     if (gesture.kind === 'box') {
       if (gesture.moved) this.selectArea(gesture, event);
       else if (gesture.id) useEditor.getState().toggle(gesture.id);
+      return;
+    }
+
+    if (gesture.kind === 'rotate') {
+      this.rings.highlight();
+      if (gesture.degrees) this.applyTurn(gesture.turn, gesture.degrees);
+      else this.sync();
       return;
     }
 
@@ -973,7 +1210,8 @@ export class SceneController {
     const editor = useEditor.getState();
     this.aim(event);
     if (editor.mode !== 'workplane' && editor.mode !== 'ruler') {
-      if (!event.shiftKey) editor.select([]);
+      // A click on nothing puts everything down: no selection, back to plain moving.
+      if (!event.shiftKey) editor.set({ selection: [], mode: 'select', tool: 'translate' });
     } else if (editor.mode === 'workplane') {
       const surface = this.surface();
       const workplane = surface?.onShape
@@ -982,7 +1220,7 @@ export class SceneController {
             normal: surface.normal.toArray().map(clean) as Vec3,
           }
         : GROUND;
-      editor.set({ workplane, mode: 'select' });
+      editor.set({ workplane, mode: 'select', tool: 'translate' });
     } else {
       const point = this.rulerTarget(event);
       if (point) {

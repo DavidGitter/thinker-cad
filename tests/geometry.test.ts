@@ -1,4 +1,4 @@
-import { Vector3 } from 'three';
+import { BufferAttribute, BufferGeometry, EdgesGeometry, Vector3 } from 'three';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { createPrimitive } from '../src/document/factory';
 import { mirrorNode, ungroup } from '../src/document/operations';
@@ -202,4 +202,153 @@ describe('ring and bevels', () => {
     const text = createPrimitive('text');
     expect(volume({ ...text, bevel: 0.3 })).toBeLessThan(volume(text));
   });
+});
+
+describe('more shapes', () => {
+  const kinds = ['torus', 'pyramid', 'triangle', 'wedge', 'polygon', 'star'] as const;
+  const shapeOf = (kind: (typeof kinds)[number], patch: object = {}) =>
+    ({ ...createPrimitive(kind), ...patch }) as ShapeNode;
+
+  it.each(kinds)('%s fills exactly its stated size', (kind) => {
+    const node = shapeOf(kind, { size: [30, 24, 8] });
+    sizeOf(node).forEach((s, i) => expect(s).toBeCloseTo(node.size[i], 2));
+    expect(volume(node)).toBeGreaterThan(0);
+  });
+
+  it('have the expected volumes', () => {
+    const size = [20, 20, 12];
+    const box = 20 * 20 * 12;
+    expect(volume(shapeOf('pyramid', { size }))).toBeCloseTo(box / 3, 2);
+    expect(volume(shapeOf('triangle', { size }))).toBeCloseTo(box / 2, 2);
+    expect(volume(shapeOf('wedge', { size }))).toBeCloseTo(box / 2, 2);
+    // A hexagon covers three quarters of the rectangle around it.
+    expect(volume(shapeOf('polygon', { size }))).toBeCloseTo(box * 0.75, 2);
+    // Ring area times tube area: 2π·7.5 × π·2.5².
+    const donut = volume(shapeOf('torus', { sides: 256 }));
+    expect(donut).toBeGreaterThan(2 * Math.PI * 7.5 * Math.PI * 2.5 ** 2 * 0.98);
+    expect(donut).toBeLessThan(2 * Math.PI * 7.5 * Math.PI * 2.5 ** 2 * 1.02);
+  });
+
+  it('a star with deeper notches is smaller', () => {
+    expect(volume(shapeOf('star', { innerRatio: 0.2 }))).toBeLessThan(
+      volume(shapeOf('star', { innerRatio: 0.8 })),
+    );
+  });
+
+  it.each(['pyramid', 'triangle', 'wedge', 'polygon', 'star'] as const)('bevels a %s', (kind) => {
+    const node = shapeOf(kind, { size: [20, 20, 10] });
+    const rounded = { ...node, bevel: 0.5 };
+    expect(volume(rounded)).toBeLessThan(volume(node));
+    expect(volume(rounded)).toBeGreaterThan(volume(node) * 0.7);
+  });
+});
+
+describe('threads', () => {
+  type Male = Extract<ShapeNode, { kind: 'maleThread' }>;
+  type Female = Extract<ShapeNode, { kind: 'femaleThread' }>;
+  const screw = (patch: Partial<Male> = {}) =>
+    ({ ...createPrimitive('maleThread', [0, 0, 0]), ...patch }) as Male;
+  const nut = (patch: Partial<Female> = {}) =>
+    ({ ...createPrimitive('femaleThread', [0, 0, 0]), ...patch }) as Female;
+
+  /** Volume shared by a screw and a nut on the same centre. */
+  const clash = (a: ShapeNode, b: ShapeNode) =>
+    withScope((track) => evaluate(kernel, a, track).intersect(evaluate(kernel, b, track)).volume());
+
+  it('screw has the metric profile between core and outer diameter', () => {
+    const node = screw({ clearance: 0, chamfer: false, sides: 96 });
+    const minor = 10 - 2 * 0.5413 * 1.5;
+    expect(volume(node)).toBeGreaterThan((Math.PI / 4) * minor ** 2 * 20);
+    expect(volume(node)).toBeLessThan((Math.PI / 4) * 10 ** 2 * 20);
+    const [width, depth, length] = sizeOf(node);
+    expect(width).toBeCloseTo(10, 1);
+    expect(depth).toBeCloseTo(10, 1);
+    expect(length).toBeCloseTo(20, 3);
+  });
+
+  it('a screw and a nut mesh without touching, thanks to the clearance', () => {
+    expect(clash(screw(), nut())).toBeLessThan(0.01);
+    // Turned half a turn out of step they collide.
+    expect(clash({ ...screw(), rotation: [0, 0, 0], leftHand: true }, nut())).toBeGreaterThan(5);
+  });
+
+  it.each([false, true])('has smooth flanks (left hand: %s)', (leftHand) => {
+    const { positions, indices } = buildMesh(kernel, screw({ leftHand, chamfer: false }));
+    const geometry = new BufferGeometry();
+    geometry.setAttribute('position', new BufferAttribute(positions, 3));
+    geometry.setIndex(new BufferAttribute(indices, 1));
+    // Only crest, root and the two cut ends may show as edges, not every facet.
+    const edges = new EdgesGeometry(geometry, 40).getAttribute('position').count / 2;
+    expect(edges).toBeLessThan((indices.length / 3) * 0.25);
+  });
+
+  it('turns the right way', () => {
+    // A quarter pitch up, the crest of a right-hand thread has moved from +X to +Y.
+    const crestAt = (node: ShapeNode, x: number, y: number) =>
+      withScope((track) =>
+        evaluate(kernel, node, track)
+          .intersect(track(kernel.wasm.Manifold.cube([0.2, 0.2, 0.05], true).translate([x, y, 0.375])))
+          .volume(),
+      );
+    const right = screw({ clearance: 0, sides: 96 });
+    expect(crestAt(right, 0, 4.7)).toBeGreaterThan(0.001);
+    expect(crestAt(right, 0, -4.7)).toBeCloseTo(0, 6);
+    expect(crestAt({ ...right, leftHand: true }, 0, -4.7)).toBeGreaterThan(0.001);
+  });
+
+  it('a screw used as a hole is cut wider than the screw itself', () => {
+    expect(volume(screw({ hole: true, chamfer: false }))).toBeGreaterThan(
+      volume(screw({ chamfer: false })),
+    );
+    const plate = box([20, 20, 8]);
+    expect(volume(group('group', [plate, screw({ hole: true })]))).toBeLessThan(3200 - 400);
+  });
+
+  it('keeps long fine threads manageable', () => {
+    const long = screw({ size: [6, 6, 200], pitch: 0.5, sides: 128 });
+    expect(buildMesh(kernel, long).indices.length / 3).toBeLessThan(300_000);
+  });
+});
+
+describe('gears', () => {
+  type Gear = Extract<ShapeNode, { kind: 'gear' }>;
+  const gear = (patch: Partial<Gear> = {}) =>
+    ({ ...createPrimitive('gear', [0, 0, 0]), ...patch }) as Gear;
+  const clash = (a: ShapeNode, b: ShapeNode) =>
+    withScope((track) =>
+      evaluate(kernel, a, track)
+        .intersect(track(evaluate(kernel, b, track).transform(nodeMatrix(b).elements as never)))
+        .volume(),
+    );
+
+  it('has the outer diameter its module and teeth give', () => {
+    // With 18 teeth, tips point both ways along X but none along Y.
+    const [width, depth, height] = sizeOf(gear());
+    expect(width).toBeCloseTo(40, 1);
+    expect(depth).toBeCloseTo(40 * Math.sin((80 * Math.PI) / 180), 0);
+    expect(height).toBeCloseTo(8, 3);
+  });
+
+  it('two gears mesh at the right distance without running into each other', () => {
+    // Module 2, 18 teeth: pitch diameter 36, so the centres are 36 apart.
+    const other = (turn: number): ShapeNode => ({ ...gear(), position: [36, 0, 0], rotation: [0, 0, turn] });
+    // Turned so that a gap faces the first gear's tooth, then half a tooth further.
+    expect(clash(gear(), other(10))).toBeLessThan(0.5);
+    expect(clash(gear(), other(0))).toBeGreaterThan(20);
+  });
+
+  it('drills the bore and slants helical teeth', () => {
+    expect(volume(gear({ bore: 0 })) - volume(gear({ bore: 8 }))).toBeCloseTo(Math.PI * 16 * 8, -1);
+    const helical = gear({ helix: 20 });
+    expect(volume(helical)).toBeCloseTo(volume(gear()), -2);
+    expect(buildMesh(kernel, helical).positions.length).toBeGreaterThan(
+      buildMesh(kernel, gear()).positions.length,
+    );
+  });
+
+  it('can be bevelled', () => {
+    const started = Date.now();
+    expect(volume(gear({ bevel: 0.4, bevelSteps: 1 }))).toBeLessThan(volume(gear()));
+    console.log(`bevelling the default gear took ${Date.now() - started} ms`);
+  }, 120_000);
 });

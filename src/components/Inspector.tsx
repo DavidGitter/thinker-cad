@@ -1,14 +1,18 @@
 import { useState } from 'react';
+import { Vector3 } from 'three';
 import { align, setText, updateNode, updateSelection } from '../app/actions';
 import {
-  DEFAULT_BEVEL_STEPS, hasFreeformEdges, maxBevel, maxBevelSteps,
+  DEFAULT_BEVEL_STEPS, hasEdges, hasFreeformEdges, maxBevel, maxBevelSteps,
 } from '../document/bevel';
 import type { AlignMode } from '../document/operations';
+import { clean, toQuaternion } from '../document/transform';
 import type { ShapeNode, Vec3 } from '../document/types';
 import { useDocument } from '../state/documentStore';
 import { useEditor } from '../state/editorStore';
 import { NumberField } from './NumberField';
+import { GearOptions } from './GearOptions';
 import { PropertySlider } from './PropertySlider';
+import { ThreadOptions } from './ThreadOptions';
 
 const SWATCHES = ['#e5484d', '#f28c28', '#f5d90a', '#30a46c', '#2e8fe0', '#8e5bd9', '#9aa4b2', '#2b2f36'];
 const AXES = ['X', 'Y', 'Z'] as const;
@@ -54,6 +58,12 @@ function TextField({ node }: { node: Extract<ShapeNode, { kind: 'text' }> }) {
   );
 }
 
+/** The position moved along the shape's own up direction. */
+function liftBy(node: ShapeNode, distance: number): Vec3 {
+  const up = new Vector3(0, 0, distance).applyQuaternion(toQuaternion(node.rotation));
+  return node.position.map((p, i) => clean(p + up.getComponent(i))) as Vec3;
+}
+
 function ShapeOptions({ node }: { node: ShapeNode }) {
   // Changes from one drag of a slider merge into a single undo step.
   const set = (patch: Partial<ShapeNode>) =>
@@ -93,6 +103,85 @@ function ShapeOptions({ node }: { node: ShapeNode }) {
           onCommit={(sides) => set({ sides })}
         />
       )}
+      {node.kind === 'torus' && (
+        <>
+          <PropertySlider
+            label="Radius"
+            min={1}
+            max={Math.max(100, node.size[0] / 2)}
+            step={0.5}
+            value={node.size[0] / 2}
+            onCommit={(r) => set({ size: [2 * r, 2 * r, node.size[2]] })}
+          />
+          <PropertySlider
+            label="Tube"
+            min={0.1}
+            max={Math.floor((Math.min(node.size[0], node.size[1]) / 2 - 0.01) * 10) / 10}
+            step={0.1}
+            value={node.thickness}
+            // A round tube: as high as it is wide, still resting on the same surface.
+            onCommit={(thickness) =>
+              set({
+                thickness,
+                size: [node.size[0], node.size[1], thickness],
+                position: liftBy(node, (thickness - node.size[2]) / 2),
+              })
+            }
+          />
+          <PropertySlider
+            label="Resolution"
+            min={3}
+            max={256}
+            value={node.sides}
+            onCommit={(sides) => set({ sides })}
+          />
+        </>
+      )}
+      {(node.kind === 'polygon' || node.kind === 'pyramid') && (
+        <PropertySlider
+          label="Sides"
+          min={3}
+          max={node.kind === 'polygon' ? 64 : 32}
+          value={node.sides}
+          onCommit={(sides) => set({ sides })}
+        />
+      )}
+      {node.kind === 'star' && (
+        <>
+          <PropertySlider
+            label="Points"
+            min={3}
+            max={32}
+            value={node.points}
+            onCommit={(points) => set({ points })}
+          />
+          <PropertySlider
+            label="Inner %"
+            min={5}
+            max={95}
+            value={node.innerRatio * 100}
+            onCommit={(v) => set({ innerRatio: v / 100 })}
+          />
+        </>
+      )}
+      {node.kind === 'gear' && (
+        <GearOptions
+          node={node}
+          set={set}
+          resize={(size, patch) =>
+            set({ ...patch, size, position: liftBy(node, (size[2] - node.size[2]) / 2) })
+          }
+        />
+      )}
+      {(node.kind === 'maleThread' || node.kind === 'femaleThread') && (
+        <ThreadOptions
+          node={node}
+          set={set}
+          resize={(size, patch) =>
+            set({ ...patch, size, position: liftBy(node, (size[2] - node.size[2]) / 2) })
+          }
+        />
+      )}
       {node.kind === 'cone' && (
         <PropertySlider
           label="Top %"
@@ -102,7 +191,7 @@ function ShapeOptions({ node }: { node: ShapeNode }) {
           onCommit={(v) => set({ topRatio: v / 100 })}
         />
       )}
-      {node.kind !== 'sphere' && (
+      {hasEdges(node) && (
         <>
           <PropertySlider
             label="Bevel"

@@ -43,8 +43,23 @@ export function shapeKey(node: ShapeNode): string {
       ? [node.sides]
       : node.kind === 'cone'
         ? [node.sides, node.topRatio]
-        : node.kind === 'ring'
+        : node.kind === 'ring' || node.kind === 'torus'
           ? [node.sides, node.thickness]
+          : node.kind === 'pyramid' || node.kind === 'polygon'
+            ? [node.sides]
+            : node.kind === 'star'
+              ? [node.points, node.innerRatio]
+              : node.kind === 'gear'
+                ? [node.teeth, node.bore, node.pressureAngle, node.helix, node.backlash]
+                : node.kind === 'maleThread' || node.kind === 'femaleThread'
+                ? [
+                    node.pitch,
+                    node.clearance,
+                    node.leftHand,
+                    node.chamfer,
+                    node.sides,
+                    node.kind === 'femaleThread' ? [node.diameter, node.outline] : node.hole,
+                  ]
         : node.kind === 'text'
           ? [node.text]
           : node.kind === 'mesh'

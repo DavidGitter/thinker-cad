@@ -86,7 +86,9 @@ Models can be imported and exported as STL, OBJ, 3MF and GLB.
 | Drag empty space, middle-drag, wheel | Orbit, pan, zoom |
 | Shift+click, Shift+drag | Select several shapes, select an area |
 | Esc | Back to move, then deselect |
+| Click empty space | Deselect and back to move |
 | T, R | Move, rotate |
+| Rotation rings | Drag along the ring for 45° steps, pull outwards for 1° steps, or type |
 | F, L | Mirror, align |
 | D, H | Place on ground, toggle hole |
 | Ctrl+Z, Ctrl+Y | Undo, redo |

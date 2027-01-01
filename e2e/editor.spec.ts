@@ -138,9 +138,48 @@ test('rotate with the gizmo, then align', async ({ page }) => {
   };
 
   await page.getByRole('button', { name: 'Rotate' }).click();
-  await drag([48, 48], [-48, 48]);
+  // Seen from the top, the Z ring is a circle of 75 pixels around the shape; 105 is further out.
+  const on = (radius: number, degrees: number): [number, number] => [
+    radius * Math.cos((degrees * Math.PI) / 180),
+    -radius * Math.sin((degrees * Math.PI) / 180),
+  ];
+  const angle = page.getByRole('textbox', { name: 'Rotate Z', exact: true });
   // Z is the third rotation field, after the position fields.
-  await expect(field(page, 'Z', 1)).not.toHaveValue('0');
+  const rotation = field(page, 'Z', 1);
+  await expect(angle).toHaveValue('0');
+
+  // Pulled outwards from the ring, it turns by single degrees.
+  await drag(on(75, 20), on(105, 53));
+  await expect(angle).toHaveValue('33');
+  await expect(rotation).toHaveValue('33');
+  // Along the ring it lands on multiples of 45°, whatever the angle was before.
+  await drag(on(75, 20), on(75, 75));
+  await expect(angle).toHaveValue('90');
+  await expect(rotation).toHaveValue('90');
+  // Further than half way round.
+  await drag(on(75, 20), on(115, 150));
+  await drag(on(75, 150), on(115, 260));
+  await expect(angle).toHaveValue('-30');
+  // Out and back in during one drag: what counts is where the pointer is.
+  await page.mouse.move(x + on(75, 20)[0], y + on(75, 20)[1]);
+  await page.mouse.down();
+  await page.mouse.move(x + on(110, 63)[0], y + on(110, 63)[1], { steps: 8 });
+  await expect(angle).toHaveValue('13');
+  await page.screenshot({ path: 'test-results/rings-drag.png' });
+  await page.mouse.move(x + on(70, 63)[0], y + on(70, 63)[1], { steps: 4 });
+  await expect(angle).toHaveValue('0');
+  await page.mouse.up();
+
+  await angle.fill('12.5');
+  await angle.press('Enter');
+  await expect(rotation).toHaveValue('12.5');
+  await angle.fill('70');
+  // Clicking into the view applies it as well.
+  await page.mouse.click(x, y);
+  await expect(rotation).toHaveValue('70');
+  await page.screenshot({ path: 'test-results/rings-top.png' });
+  await page.keyboard.press('Control+z');
+  await expect(rotation).toHaveValue('12.5');
 
   await shape(page, 'Sphere').click();
   await page.keyboard.press('Control+a');
@@ -452,4 +491,194 @@ test('shift-drag selects an area and escape returns to moving', async ({ page })
   }
   await page.keyboard.press('Escape');
   await expect(heading('Properties')).toBeVisible();
+});
+
+test('dragging a corner of a merged shape leaves the other side alone', async ({ page }) => {
+  await shape(page, 'Box').click();
+  await shape(page, 'Box').click();
+  // An offset that is not on the grid gives the merged shape a fractional depth.
+  await setField(page, 'Y', 12.3);
+  await page.getByRole('button', { name: 'Select all' }).click();
+  await page.getByRole('button', { name: 'Union' }).click();
+  await expect(count(page)).toHaveText('1 object');
+  await expect(field(page, 'Depth')).toHaveValue('32.3');
+  await page.getByRole('button', { name: 'Top', exact: true }).click();
+
+  // The knobs move with the next frame drawn; read their position only after that.
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+
+  // Seen from above, a sideways drag moves along X only.
+  const knob = (await page.getByTestId('knob-1,-1,-1').boundingBox())!;
+  const [x, y] = [knob.x + knob.width / 2, knob.y + knob.height / 2];
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + 60, y, { steps: 8 });
+  await page.mouse.up();
+  await expect(field(page, 'Width')).not.toHaveValue('40');
+  await expect(field(page, 'Depth')).toHaveValue('32.3');
+});
+
+test('the additional shapes can be added and configured', async ({ page }) => {
+  // The torus last, so that it is still selected further down.
+  const names = ['Pyramid', 'Triangle', 'Half cube', 'Polygon', 'Star', 'Torus'];
+  for (const name of names) await shape(page, name).click();
+  await expect(count(page)).toHaveText('6 objects');
+  const input = (name: string) => inspector(page).getByRole('textbox', { name, exact: true });
+  const type = async (name: string, value: string) => {
+    await input(name).fill(value);
+    await input(name).press('Enter');
+  };
+  // A thicker tube makes the torus higher without sinking it into the ground.
+  await type('Tube', '8');
+  await expect(field(page, 'Height')).toHaveValue('8');
+  await expect(field(page, 'Z')).toHaveValue('4');
+  await expect(input('Bevel')).toHaveCount(0);
+
+  await expect(page.getByTestId('save-state')).toHaveText('Saved');
+  await page.getByRole('button', { name: 'Fit' }).click();
+  await page.screenshot({ path: 'test-results/shapes-more.png' });
+
+  await shape(page, 'Star').click();
+  await type('Points', '7');
+  await type('Inner %', '60');
+  await expect(input('Points')).toHaveValue('7');
+  await expect(input('Inner %')).toHaveValue('60');
+});
+
+test('threads are set up by metric size or by hand', async ({ page }) => {
+  const input = (name: string) => inspector(page).getByRole('textbox', { name, exact: true });
+  const size = inspector(page).getByLabel('Size');
+  await shape(page, 'Female thread').click();
+  await expect(size).toHaveValue('M10');
+  await size.selectOption('M6');
+  await expect(field(page, 'Depth')).toHaveValue('10');
+  await expect(field(page, 'Height')).toHaveValue('5.2');
+  // Not `field(page, 'Z')`, which would also find the "Size" menu.
+  const z = inspector(page).locator('label', { hasText: /^Z$/ }).first().locator('input');
+  await expect(z).toHaveValue('2.6');
+  await inspector(page).getByLabel('Outside').selectOption('round');
+  await expect(field(page, 'Width')).toHaveValue('10');
+
+  await page.locator('aside').first().getByRole('button', { name: 'Male thread', exact: true }).click();
+  await input('Pitch').fill('2');
+  await input('Pitch').press('Enter');
+  await expect(size).toHaveValue('');
+  await inspector(page).getByLabel('Left-hand thread').check();
+  await size.selectOption('M8');
+  await expect(field(page, 'Width')).toHaveValue('8');
+  await expect(input('Pitch')).toHaveValue('1.25');
+
+  await expect(page.getByTestId('save-state')).toHaveText('Saved');
+  await page.getByRole('button', { name: 'Fit' }).click();
+  await page.waitForTimeout(1000);
+  await page.screenshot({ path: 'test-results/threads.png' });
+});
+
+test('a gear is set up by teeth and module', async ({ page }) => {
+  await shape(page, 'Gear').click();
+  const input = (name: string) => inspector(page).getByRole('textbox', { name, exact: true });
+  const type = async (name: string, value: string) => {
+    await input(name).fill(value);
+    await input(name).press('Enter');
+  };
+  await expect(input('Module')).toHaveValue('2');
+  await type('Teeth', '30');
+  // The module stays, so the gear grows.
+  await expect(field(page, 'Width')).toHaveValue('64');
+  await type('Module', '1.5');
+  await expect(field(page, 'Width')).toHaveValue('48');
+  await type('Bore', '10');
+  await type('Helix °', '20');
+  await expect(inspector(page)).toContainText('Pitch diameter 45 mm');
+  await expect(inspector(page)).toContainText('opposite helix');
+  await expect(page.getByTestId('save-state')).toHaveText('Saved');
+  await page.getByRole('button', { name: 'Fit' }).click();
+  await page.waitForTimeout(1000);
+  await page.screenshot({ path: 'test-results/gear.png' });
+});
+
+test('a click on empty space returns to moving, orbiting does not', async ({ page }) => {
+  await shape(page, 'Box').click();
+  await expect(page.getByTestId('save-state')).toHaveText('Saved');
+  const move = page.getByRole('button', { name: 'Move', exact: true });
+  const area = (await page.getByTestId('viewport').boundingBox())!;
+  const [x, y] = [area.x + area.width * 0.1, area.y + area.height * 0.9];
+
+  for (const other of ['Align', 'Mirror', 'Rotate']) {
+    const button = page.getByRole('button', { name: other, exact: true });
+    await button.click();
+
+    // Dragging the view around keeps the mode and the selection.
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + 40, y - 20, { steps: 5 });
+    await page.mouse.up();
+    await expect(button).toHaveAttribute('aria-pressed', 'true');
+    await expect(inspector(page).getByRole('heading', { name: 'Box' })).toBeVisible();
+
+    await page.mouse.click(x, y);
+    await expect(move).toHaveAttribute('aria-pressed', 'true');
+    await expect(inspector(page).getByRole('heading', { name: 'Properties' })).toBeVisible();
+    await page.keyboard.press('Control+a');
+  }
+});
+
+// Which size field points upwards after each turn.
+for (const [turn, angle, upward] of [['X', 90, 'Depth'], ['Y', 90, 'Width'], ['X', 180, 'Height']] as const) {
+  test(`resize points stay level after turning ${angle}° about ${turn}`, async ({ page }) => {
+    await shape(page, 'Box').click();
+    await setField(page, turn, angle, 1);
+    await expect(page.getByTestId('save-state')).toHaveText('Saved');
+    const drag = async (knob: string, dx: number, dy: number) => {
+      await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+      const at = (await page.getByTestId(`knob-${knob}`).boundingBox())!;
+      await page.mouse.move(at.x + at.width / 2, at.y + at.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(at.x + at.width / 2 + dx, at.y + at.height / 2 + dy, { steps: 8 });
+      await page.mouse.up();
+    };
+    const z = () => inspector(page).locator('label', { hasText: /^Z$/ }).first().locator('input').inputValue();
+    const sizes = async () =>
+      Object.fromEntries(
+        await Promise.all(['Width', 'Depth', 'Height'].map(async (n) => [n, Number(await field(page, n).inputValue())])),
+      );
+
+    // Every underside point changes only level sides, and the shape stays on the ground.
+    for (const knob of ['1,0,-1', '0,-1,-1', '1,-1,-1']) {
+      const before = await sizes();
+      await drag(knob, 45, 25);
+      const after = await sizes();
+      expect(after).not.toEqual(before);
+      expect(after[upward]).toBe(before[upward]);
+      expect(await z()).toBe('10');
+    }
+
+    // The top point changes only the upward side, and the underside stays where it is.
+    const before = await sizes();
+    await drag('0,0,1', 0, -60);
+    const after = await sizes();
+    expect(after[upward]).toBeGreaterThan(before[upward]);
+    expect({ ...after, [upward]: 0 }).toEqual({ ...before, [upward]: 0 });
+    expect(Number(await z()) - after[upward] / 2).toBeCloseTo(0);
+  });
+}
+
+test('each axis keeps its own angle while turning', async ({ page }) => {
+  await shape(page, 'Box').click();
+  await page.getByRole('button', { name: 'Rotate' }).click();
+  const angle = (axis: string) => page.getByRole('textbox', { name: `Rotate ${axis}`, exact: true });
+  const type = async (axis: string, value: string) => {
+    await angle(axis).fill(value);
+    await angle(axis).press('Enter');
+    await expect(angle(axis)).toHaveValue(value);
+  };
+  // Tipped over on its side, it can still be turned about every axis.
+  await type('Y', '90');
+  await type('Z', '30');
+  await type('X', '45');
+  await type('Y', '-20');
+  await expect(page.getByTestId('save-state')).toHaveText('Saved');
+  await page.getByRole('button', { name: 'Fit' }).click();
+  await page.waitForTimeout(1000);
+  await page.screenshot({ path: 'test-results/rings.png' });
 });

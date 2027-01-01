@@ -7,7 +7,10 @@ import {
 import { nodeMatrix } from '../document/transform';
 import type { GroupOp, MeshAsset, ShapeNode, Vec3 } from '../document/types';
 import { bevelledBox, bevelledRevolve, roundEdges } from './primitives/bevelled';
+import { prism, pyramid, star, torus, triangle, wedge } from './primitives/solids';
+import { spurGear } from './primitives/gear';
 import { textContours } from './primitives/text';
+import { femaleThread, maleThread } from './primitives/thread';
 
 export interface Kernel {
   wasm: ManifoldToplevel;
@@ -155,6 +158,45 @@ function unmirrored(kernel: Kernel, node: ShapeNode, track: Track): Manifold {
       const sharp = revolved(kernel, node, { bevel: 0, steps: 1 }, track);
       const shape = bevel.bevel > 0 ? revolved(kernel, node, bevel, track) : sharp;
       return fit(shape, node.size, track, sharp);
+    }
+    case 'torus': {
+      const [width, depth, height] = node.size;
+      const tube = Math.min(node.thickness, Math.min(width, depth) / 2 - 0.01);
+      return fit(torus(kernel.wasm, width / 2, tube, height, node.sides, track), node.size, track);
+    }
+    case 'pyramid':
+      return fit(pyramid(kernel.wasm, node.sides, track), node.size, track);
+    case 'triangle':
+      return fit(triangle(kernel.wasm, track), node.size, track);
+    case 'wedge':
+      return fit(wedge(kernel.wasm, track), node.size, track);
+    case 'polygon':
+      return fit(prism(kernel.wasm, node.sides, track), node.size, track);
+    case 'star':
+      return fit(star(kernel.wasm, node.points, node.innerRatio, track), node.size, track);
+    case 'maleThread': {
+      const [width, depth, height] = node.size;
+      // Used as a hole it cuts a thread, which has to come out wider, not narrower.
+      const gap = node.hole ? node.clearance : -node.clearance;
+      const thread = { ...node, diameter: Math.max(width + 2 * gap, 0.5) };
+      const screw = maleThread(kernel.wasm, thread, height, node.chamfer && !node.hole, track);
+      return depth === width ? screw : track(screw.scale([1, depth / width, 1]));
+    }
+    case 'femaleThread': {
+      const [width, depth, height] = node.size;
+      const body =
+        node.outline === 'hex'
+          ? fit(prism(kernel.wasm, 6, track), node.size, track)
+          : fit(track(Manifold.cylinder(1, 1, 1, 128, true)), node.size, track);
+      // Always leaves a wall around the thread.
+      const diameter = Math.min(node.diameter + 2 * node.clearance, Math.min(width, depth) - 0.4);
+      return femaleThread(kernel.wasm, body, { ...node, diameter }, height, node.chamfer, track);
+    }
+    case 'gear': {
+      const [width, depth, height] = node.size;
+      const gear = { ...node, module: width / (node.teeth + 2) };
+      const body = spurGear(kernel.wasm, gear, height, node.bore, node.helix, track);
+      return depth === width ? body : track(body.scale([1, depth / width, 1]));
     }
     case 'text':
       return fit(textShape(kernel, node.text, track), node.size, track);

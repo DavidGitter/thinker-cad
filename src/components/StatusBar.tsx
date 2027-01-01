@@ -11,7 +11,7 @@ const HINTS = {
 
 export function StatusBar() {
   const count = useDocument((s) => s.doc.nodes.length);
-  const { snap, angleSnap, mode, message, saveState, workplane, set } = useEditor();
+  const { snap, mode, message, saveState, workplane, set } = useEditor();
 
   return (
     <footer className="flex items-center gap-4 border-t border-slate-200 bg-white px-3 py-1.5 text-xs">
@@ -20,13 +20,6 @@ export function StatusBar() {
         <select className="input" value={snap} onChange={(e) => set({ snap: Number(e.target.value) })}>
           <option value={0}>Off</option>
           {[0.1, 0.5, 1, 2, 5, 10].map((v) => <option key={v} value={v}>{v} mm</option>)}
-        </select>
-      </label>
-      <label className="flex items-center gap-1">
-        Snap angle
-        <select className="input" value={angleSnap} onChange={(e) => set({ angleSnap: Number(e.target.value) })}>
-          <option value={0}>Off</option>
-          {[1, 5, 15, 45, 90].map((v) => <option key={v} value={v}>{v}°</option>)}
         </select>
       </label>
       {workplane !== GROUND && (

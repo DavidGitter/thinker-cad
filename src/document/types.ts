@@ -1,6 +1,21 @@
 export type Vec3 = [number, number, number];
 
-export type PrimitiveKind = 'box' | 'cylinder' | 'sphere' | 'cone' | 'ring' | 'text';
+export type PrimitiveKind =
+  | 'box'
+  | 'cylinder'
+  | 'sphere'
+  | 'cone'
+  | 'ring'
+  | 'torus'
+  | 'pyramid'
+  | 'triangle'
+  | 'wedge'
+  | 'polygon'
+  | 'star'
+  | 'maleThread'
+  | 'femaleThread'
+  | 'gear'
+  | 'text';
 
 export type GroupOp = 'group' | 'union' | 'subtract' | 'intersect';
 
@@ -26,6 +41,17 @@ interface NodeBase {
   bevelSteps?: number;
 }
 
+interface ThreadSettings {
+  pitch: number;
+  /** Taken off a screw and added to a nut, so that the two turn freely (mm). */
+  clearance: number;
+  leftHand: boolean;
+  /** Taper the ends of a screw, countersink the hole of a nut. */
+  chamfer: boolean;
+  /** Facets per turn. */
+  sides: number;
+}
+
 export type ShapeNode = NodeBase &
   (
     | { kind: 'box' }
@@ -34,6 +60,28 @@ export type ShapeNode = NodeBase &
     | { kind: 'cone'; sides: number; topRatio: number }
     /** A short tube. Its outer radius is half the width; the wall keeps its thickness in mm. */
     | { kind: 'ring'; sides: number; thickness: number }
+    /** A donut. `thickness` is the tube's width; its height is the shape's height. */
+    | { kind: 'torus'; sides: number; thickness: number }
+    | { kind: 'pyramid'; sides: number }
+    /** A prism standing on a triangle. */
+    | { kind: 'triangle' }
+    /** Half a box, cut diagonally from the top of the left side to the bottom of the right. */
+    | { kind: 'wedge' }
+    | { kind: 'polygon'; sides: number }
+    | { kind: 'star'; points: number; innerRatio: number }
+    /** A spur or helical gear. Width is its outer diameter, which gives the module. */
+    | {
+        kind: 'gear';
+        teeth: number;
+        bore: number;
+        pressureAngle: number;
+        helix: number;
+        backlash: number;
+      }
+    /** A screw. Width is the thread's diameter, height its length. */
+    | ({ kind: 'maleThread' } & ThreadSettings)
+    /** A nut. The size is that of its body; `diameter` is the thread's. */
+    | ({ kind: 'femaleThread'; diameter: number; outline: 'hex' | 'round' } & ThreadSettings)
     | { kind: 'text'; text: string }
     | { kind: 'mesh'; assetId: string }
     | {

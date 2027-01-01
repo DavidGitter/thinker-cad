@@ -2,9 +2,15 @@ import type { ShapeNode } from './types';
 
 export const DEFAULT_BEVEL_STEPS = 4;
 
-/** These have edges that can only be rounded by the slow general-purpose method. */
-export const hasFreeformEdges = (node: ShapeNode): boolean =>
-  node.kind === 'text' || node.kind === 'group' || node.kind === 'mesh';
+const FREEFORM = ['text', 'group', 'mesh', 'pyramid', 'triangle', 'wedge', 'polygon', 'star', 'gear'];
+
+/** These have edges that can only be rounded by the slower general-purpose method. */
+export const hasFreeformEdges = (node: ShapeNode): boolean => FREEFORM.includes(node.kind);
+
+const NO_BEVEL = ['sphere', 'torus', 'maleThread', 'femaleThread'];
+
+/** Spheres and donuts are smooth all over; threads have their own chamfer setting. */
+export const hasEdges = (node: ShapeNode): boolean => !NO_BEVEL.includes(node.kind);
 
 export const maxBevelSteps = (node: ShapeNode): number => (hasFreeformEdges(node) ? 3 : 8);
 
