@@ -692,3 +692,35 @@ test('a hemisphere looks like a dome', async ({ page }) => {
   await page.waitForTimeout(1000);
   await page.screenshot({ path: 'test-results/dome.png' });
 });
+
+test('place on ground stacks onto the object beneath', async ({ page }) => {
+  const place = page.getByRole('button', { name: 'Place on ground' });
+  await shape(page, 'Box').click();
+  await expect(page.getByTestId('save-state')).toHaveText('Saved');
+  await shape(page, 'Cylinder').click();
+  await setField(page, 'X', 0);
+  await setField(page, 'Z', 60);
+  await place.click();
+  // On top of the 20 mm box.
+  await expect(field(page, 'Z')).toHaveValue('30');
+  await place.click();
+  await expect(field(page, 'Z')).toHaveValue('30');
+  // Moved off the box, it goes all the way down.
+  await setField(page, 'X', 50);
+  await place.click();
+  await expect(field(page, 'Z')).toHaveValue('10');
+
+  // A selected stack in the air lands as a stack.
+  await setField(page, 'X', 0);
+  await setField(page, 'Z', 80);
+  // Take the focus out of the field, then use the shortcuts.
+  await place.focus();
+  await page.keyboard.press('Control+a');
+  await page.keyboard.press('d');
+  await expect(page.getByTestId('save-state')).toHaveText('Saved');
+  await page.getByRole('button', { name: 'Front', exact: true }).click();
+  await page.waitForTimeout(1000);
+  // The box went to the ground first, the cylinder onto it.
+  await page.locator('aside').last().getByRole('heading').first().waitFor();
+  await page.screenshot({ path: 'test-results/stacked.png' });
+});

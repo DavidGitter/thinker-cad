@@ -90,6 +90,6 @@ Models can be imported and exported as STL, OBJ, 3MF and GLB.
 | T, R | Move, rotate |
 | Rotation rings | Drag along the ring for 45° steps, pull outwards for 1° steps, or type |
 | F, L | Mirror, align |
-| D, H | Place on ground, toggle hole |
+| D, H | Drop onto the object beneath or the ground, toggle hole |
 | Ctrl+Z, Ctrl+Y | Undo, redo |
 | Ctrl+G, Ctrl+Shift+G | Group, ungroup |

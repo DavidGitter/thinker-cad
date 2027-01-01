@@ -259,3 +259,23 @@ export function textAspect(kernel: Kernel, text: string): number {
     return (max[0] - min[0]) / (max[1] - min[1] || 1);
   });
 }
+
+/**
+ * How high `node` comes to rest when lowered onto `supports`: the highest point any of them has
+ * inside the area `node` covers seen from above, or the ground at 0. Exact for flat undersides.
+ */
+export function restingHeight(kernel: Kernel, node: ShapeNode, supports: ShapeNode[]): number {
+  return withScope((track) => {
+    const place = (n: ShapeNode) =>
+      track(evaluate(kernel, n, track).transform(nodeMatrix(n).elements as never));
+    // Drawn in a hair, so that a neighbour which merely touches the side does not count.
+    const shadow = track(track(place(node).project()).offset(-0.001, 'Miter'));
+    const column = track(track(shadow.extrude(2e4)).translate([0, 0, -1e4]));
+    let height = 0;
+    for (const support of supports) {
+      const under = track(place(support).intersect(column));
+      if (!under.isEmpty()) height = Math.max(height, under.boundingBox().max[2]);
+    }
+    return height;
+  });
+}

@@ -5,8 +5,7 @@ import { mirrorNode, ungroup } from '../src/document/operations';
 import { boundsOf, nodeMatrix } from '../src/document/transform';
 import type { GroupOp, ShapeNode, Vec3 } from '../src/document/types';
 import {
-  buildMesh, evaluate, measureGroup, textAspect, withScope, type Kernel,
-} from '../src/geometry/evaluate';
+  buildMesh, evaluate, measureGroup, textAspect, withScope, type Kernel, restingHeight } from '../src/geometry/evaluate';
 import { loadKernel } from './kernel';
 
 let kernel: Kernel;
@@ -362,4 +361,34 @@ describe('gears', () => {
     expect(volume(gear({ bevel: 0.4, bevelSteps: 1 }))).toBeLessThan(volume(gear()));
     console.log(`bevelling the default gear took ${Date.now() - started} ms`);
   }, 120_000);
+});
+
+describe('resting on what is beneath', () => {
+  const at = (node: ShapeNode, x: number, y: number, z: number): ShapeNode => ({
+    ...node,
+    position: [x, y, z],
+  });
+  const floating = at(box([4, 4, 4]), 0, 0, 40);
+  const table = at(box([20, 20, 10]), 0, 0, 5);
+
+  it('stops on the highest thing under it, else on the ground', () => {
+    const shelf = at(box([6, 6, 2]), 0, 0, 20);
+    expect(restingHeight(kernel, floating, [])).toBe(0);
+    expect(restingHeight(kernel, floating, [table])).toBeCloseTo(10, 4);
+    expect(restingHeight(kernel, floating, [table, shelf])).toBeCloseTo(21, 4);
+  });
+
+  it('ignores what is only beside it', () => {
+    expect(restingHeight(kernel, floating, [at(table, 12, 0, 5)])).toBe(0);
+    expect(restingHeight(kernel, floating, [at(table, 11.9, 0, 5)])).toBeCloseTo(10, 4);
+  });
+
+  it('goes by the real shape, not the box around it', () => {
+    const ring = at(createPrimitive('ring'), 0, 0, 5);
+    const top = 5 + ring.size[2] / 2;
+    const pin = at(box([2, 2, 2]), 0, 0, 40);
+    // Through the hole, and onto the wall.
+    expect(restingHeight(kernel, pin, [ring])).toBe(0);
+    expect(restingHeight(kernel, at(pin, ring.size[0] / 2 - 1, 0, 40), [ring])).toBeCloseTo(top, 4);
+  });
 });

@@ -203,19 +203,50 @@ async function worldBounds(node: ShapeNode) {
   return boundsOf(positions, nodeMatrix(node));
 }
 
-/** Moves each selected shape straight down (or up) until its lowest point touches the ground. */
+/**
+ * Moves each selected shape straight down (or up) until it rests on what is beneath it: another
+ * shape, or else the ground. "Beneath" means starting lower and covering some of the same area.
+ */
 export function placeOnGround() {
   return guard('Place on ground', async () => {
-    const nodes = selectedNodes();
-    const boxes = await Promise.all(nodes.map(worldBounds));
-    const drop = new Map(nodes.map((n, i) => [n.id, boxes[i].min.z]));
-    if (boxes.every((b) => clean(b.min.z) === 0)) return;
-    apply(
-      mapNodes([...drop.keys()], (n) => ({
-        ...n,
-        position: [n.position[0], n.position[1], clean(n.position[2] - drop.get(n.id)!)],
-      })),
+    const before = doc();
+    const { selection } = editor();
+    const solids = before.nodes.filter((n) => !n.hole || selection.includes(n.id));
+    const boxes = new Map(
+      await Promise.all(solids.map(async (n) => [n.id, await worldBounds(n)] as const)),
     );
+    const bottom = (n: ShapeNode) => boxes.get(n.id)!.min.z;
+    // Lowest first, so that a selected stack lands as a stack.
+    const moving = solids.filter((n) => selection.includes(n.id)).sort((a, b) => bottom(a) - bottom(b));
+    const moved = new Map<string, ShapeNode>();
+
+    for (const node of moving) {
+      const box = boxes.get(node.id)!;
+      const supports = solids.filter((other) => {
+        const under = boxes.get(other.id)!;
+        return (
+          !other.hole &&
+          bottom(other) < bottom(node) - 0.001 &&
+          under.min.x < box.max.x && under.max.x > box.min.x &&
+          under.min.y < box.max.y && under.max.y > box.min.y
+        );
+      });
+      const placed = supports.map((n) => moved.get(n.id) ?? n);
+      let height = 0;
+      if (supports.length) {
+        height = await call('restingHeight', { node, supports: placed }, before.assets).catch(
+          // Imports that are not watertight have no solid to test; their outer box has to do.
+          async () => Math.max(0, ...(await Promise.all(placed.map(worldBounds))).map((b) => b.max.z)),
+        );
+      }
+      const [x, y, z] = node.position;
+      const drop = clean(bottom(node) - height);
+      if (drop) moved.set(node.id, { ...node, position: [x, y, clean(z - drop)] });
+    }
+
+    if (!moved.size) return;
+    if (doc() !== before) throw new Error('the design changed while computing, please retry');
+    apply(mapNodes([...moved.keys()], (n) => moved.get(n.id)!));
   });
 }
 

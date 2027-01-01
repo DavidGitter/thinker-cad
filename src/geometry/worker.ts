@@ -2,7 +2,9 @@ import Module from 'manifold-3d';
 import wasmUrl from 'manifold-3d/manifold.wasm?url';
 import { parse } from 'opentype.js';
 import fontUrl from 'dejavu-fonts-ttf/ttf/DejaVuSans-Bold.ttf?url';
-import { buildMesh, measureGroup, meshToManifold, textAspect, type Kernel } from './evaluate';
+import {
+  buildMesh, measureGroup, meshToManifold, restingHeight, textAspect, type Kernel,
+} from './evaluate';
 import type { Request, Response } from './protocol';
 
 async function load(): Promise<Omit<Kernel, 'assets'>> {
@@ -20,6 +22,8 @@ function handle(kernel: Kernel, request: Request): unknown {
       return buildMesh(kernel, request.node);
     case 'group':
       return measureGroup(kernel, request.op, request.children);
+    case 'restingHeight':
+      return restingHeight(kernel, request.node, request.supports);
     case 'textAspect':
       return textAspect(kernel, request.text);
     case 'isSolid':

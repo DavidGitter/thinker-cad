@@ -65,7 +65,7 @@ export function Toolbar() {
       <Tool icon={Trash2} label="Delete" disabled={!count} onClick={actions.deleteSelection} />
       <button
         className="btn flex items-center gap-1 py-1.5"
-        title="Place on ground (D)"
+        title="Drop onto the object beneath, or onto the ground (D)"
         disabled={!count}
         onClick={() => void actions.placeOnGround()}
       >
