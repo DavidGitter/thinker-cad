@@ -1,10 +1,12 @@
-import { Pencil, Plus, Share2, Trash2 } from 'lucide-react';
+import { LogOut, Pencil, Plus, Share2, Trash2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { saveProjectFile } from '../app/actions';
 import { showWorkspace } from '../app/routes';
 import type { Project } from '../document/types';
 import { thumbnail } from '../editor/thumbnail';
+import { useAuth } from '../state/authStore';
 import { newProject } from '../state/documentStore';
+import { signOut } from '../storage/auth';
 import { deleteProject, listProjects, saveProject } from '../storage/projectDatabase';
 import { flush } from '../storage/session';
 
@@ -107,14 +109,23 @@ function Card({ project, onRename, onDelete }: {
 export function LandingPage() {
   const [projects, setProjects] = useState<Project[]>();
   const [error, setError] = useState('');
+  const { user, status } = useAuth();
 
-  const report = (cause: Error) => setError(`Local storage problem: ${cause.message}`);
+  const report = (cause: Error) => setError(`Storage problem: ${cause.message}`);
   // A change made just before leaving the editor may still be waiting to be saved.
-  const refresh = () => flush().then(listProjects).then(setProjects).catch(report);
+  const refresh = () =>
+    flush()
+      .then(listProjects)
+      .then((list) => {
+        setProjects(list);
+        setError('');
+      })
+      .catch(report);
 
+  // Also after signing in again, when the list could not be read before.
   useEffect(() => {
-    void refresh();
-  }, []);
+    if (status !== 'expired') void refresh();
+  }, [status]);
 
   const create = async () => {
     const project = newProject();
@@ -131,8 +142,20 @@ export function LandingPage() {
 
   return (
     <div className="h-full overflow-y-auto bg-slate-50 text-slate-800">
-      <header className="border-b border-slate-200 bg-white px-6 py-4">
+      <header className="flex items-center justify-between border-b border-slate-200 bg-white px-6 py-4">
         <strong className="text-lg text-sky-600">Thinker CAD</strong>
+        {user && (
+          <div className="flex items-center gap-3 text-sm">
+            <span data-testid="account">
+              {user.name}
+              {user.admin && <span className="ml-1 rounded-full bg-sky-100 px-2 py-0.5 text-xs text-sky-700">admin</span>}
+            </span>
+            <button className="btn flex items-center gap-1" onClick={() => void signOut().catch(report)}>
+              <LogOut size={14} />
+              Sign out
+            </button>
+          </div>
+        )}
       </header>
       <main className="mx-auto max-w-6xl p-6">
         <div className="mb-5 flex items-center justify-between">

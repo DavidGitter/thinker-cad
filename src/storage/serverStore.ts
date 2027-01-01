@@ -1,5 +1,6 @@
 import { deserialize, serialize } from '../document/serializer';
 import type { Project } from '../document/types';
+import { useAuth } from '../state/authStore';
 
 /** Storage in files on the server that delivers the app (the Docker image). */
 
@@ -10,9 +11,16 @@ async function request(path: string, method = 'GET', body?: string): Promise<Res
   const response = await fetch(`/api/${path}`, {
     method,
     body,
-    headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
+    headers: {
+      'X-User': useAuth.getState().user?.id ?? '',
+      ...(body !== undefined && { 'Content-Type': 'application/json' }),
+    },
     keepalive: body !== undefined && new Blob([body]).size < KEEPALIVE_LIMIT,
   });
+  if (response.status === 401) {
+    if (useAuth.getState().status === 'signedIn') useAuth.setState({ status: 'expired' });
+    throw new Error('you are signed out');
+  }
   if (!response.ok && response.status !== 404) {
     throw new Error(`the server answered ${response.status}`);
   }

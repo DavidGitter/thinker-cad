@@ -15,17 +15,36 @@ npm run dev
 
 Then open http://localhost:5173.
 
+## Run with accounts
+
+`npm run dev` has no login and keeps workspaces in the browser. To have accounts, where everyone
+sees only their own workspaces, run the server:
+
+```sh
+ADMIN_PASSWORD='choose-a-long-one' npm start   # http://localhost:8080, files in ./data
+```
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `ADMIN_USERNAME` | `admin` | Name of the admin account |
+| `ADMIN_PASSWORD` | none, required | At least 8 characters; change it here and restart |
+| `REGISTRATION` | `false` | `true` lets anyone who can open the app create an account |
+
 ## Run with Docker
 
-Instead of installing Node, from the project folder:
+Copy `docker/.env.example` to `docker/.env`, set the admin password there, then:
 
 ```sh
 docker compose -f docker/compose.yaml up -d --build
 ```
 
-Then open http://localhost:8080. Workspaces and settings are stored as files in the
-`thinker-cad-data` volume and survive updates and restarts. There is no login, so the port is only
-open to your own computer.
+Open http://localhost:8080. Accounts, workspaces and settings are stored in the
+`thinker-cad-data` volume and survive updates and restarts. The port is only open to your own
+computer; put an HTTPS reverse proxy in front before opening it to others.
+
+To keep the files in a folder instead, replace `data:/data` in `docker/compose.yaml` with for
+example `./data:/data` (that is `docker/data`). Create the folder first; it must be writable by user
+id 1000.
 
 | To | Run |
 | --- | --- |
@@ -34,10 +53,6 @@ open to your own computer.
 | Stop (your data is kept) | `docker compose -f docker/compose.yaml down` |
 
 Adding `-v` to `down` also deletes the volume with all workspaces.
-
-To keep the files in a folder instead, replace `data:/data` in `docker/compose.yaml` with for
-example `./data:/data` (that is `docker/data`). Create the folder first; it must be writable by user
-id 1000.
 
 ## Commands
 
@@ -51,7 +66,7 @@ id 1000.
 
 ## Your data
 
-Workspaces are saved automatically: with Docker in the volume, otherwise in the browser's storage,
+Workspaces are saved automatically: with accounts on the server, otherwise in the browser's storage,
 where clearing site data deletes them. The two are separate. To move, keep or share one, download it
 as a `.tcad.json` file with the share button on the start page, and open it elsewhere with the import
 button in the editor.

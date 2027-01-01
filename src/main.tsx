@@ -1,12 +1,12 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './app/App';
+import { startAuth } from './storage/auth';
 import { startAutosave } from './storage/session';
-import { startSettings } from './storage/settings';
 import './index.css';
 
 startAutosave();
-void startSettings();
+void startAuth();
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

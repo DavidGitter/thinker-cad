@@ -2,7 +2,8 @@ import { pruneAssets } from '../document/serializer';
 import type { Project, ShapeNode } from '../document/types';
 import { useDocument } from '../state/documentStore';
 import { GROUND, useEditor } from '../state/editorStore';
-import { getProject, saveProject, usesServer } from './projectDatabase';
+import { useAuth } from '../state/authStore';
+import { getProject, saveProject } from './projectDatabase';
 
 const AUTOSAVE_MS = 500;
 let timer: ReturnType<typeof setTimeout> | undefined;
@@ -30,6 +31,10 @@ async function write(project: Project): Promise<void> {
 
 /** Writes any pending change immediately. */
 export const flush = () => (timer ? save() : saving);
+
+/** Saves again if the last attempt failed. */
+export const retrySave = () =>
+  useEditor.getState().saveState === 'error' ? save() : flush();
 
 const usesImport = (node: ShapeNode): boolean =>
   node.kind === 'mesh' || (node.kind === 'group' && node.children.some(usesImport));
@@ -66,7 +71,8 @@ export function startAutosave(): void {
   window.addEventListener('pagehide', () => void flush());
   // A server may not receive a large save once the page is gone, so ask before leaving.
   window.addEventListener('beforeunload', (event) => {
-    if (!usesServer() || useEditor.getState().saveState === 'saved') return;
+    if (useAuth.getState().status === 'browser') return;
+    if (useEditor.getState().saveState === 'saved') return;
     event.preventDefault();
     void flush();
   });

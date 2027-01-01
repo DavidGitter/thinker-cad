@@ -1,15 +1,17 @@
-// Serves the built app and keeps workspaces and settings as files in DATA_DIR.
-// Plain Node, no dependencies.
+// Serves the built app, signs users in and keeps each account's workspaces and settings as
+// files in DATA_DIR. Plain Node, no dependencies.
 import { createReadStream } from 'node:fs';
-import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rename, rm, stat } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { extname, join, resolve, sep } from 'node:path';
+import { openAccounts } from './accounts.mjs';
+import { HttpError, readOptional, writeAtomic } from './util.mjs';
 
 const PORT = Number(process.env.PORT ?? 8080);
-const DATA_DIR = resolve(process.env.DATA_DIR ?? '/data');
+// Only this computer can connect unless told otherwise.
+const HOST = process.env.HOST ?? '127.0.0.1';
+const DATA_DIR = resolve(process.env.DATA_DIR ?? 'data');
 const APP_DIR = resolve(process.env.APP_DIR ?? 'dist');
-const WORKSPACES = join(DATA_DIR, 'workspaces');
-const SETTINGS = join(DATA_DIR, 'settings.json');
 const MAX_BODY = 200 * 1024 * 1024;
 
 const TYPES = {
@@ -21,13 +23,6 @@ const TYPES = {
   '.ttf': 'font/ttf',
 };
 
-class HttpError extends Error {
-  constructor(status, message) {
-    super(message);
-    this.status = status;
-  }
-}
-
 const send = (response, status, body = '') => {
   response.writeHead(status, {
     'Content-Type': 'application/json',
@@ -36,7 +31,7 @@ const send = (response, status, body = '') => {
   response.end(body);
 };
 
-async function readBody(request) {
+async function readBody(request, limit = MAX_BODY) {
   // Other websites cannot send this content type here without permission, which is never given.
   if (!request.headers['content-type']?.startsWith('application/json')) {
     throw new HttpError(415, 'Expected application/json');
@@ -45,7 +40,7 @@ async function readBody(request) {
   let length = 0;
   for await (const chunk of request) {
     length += chunk.length;
-    if (length > MAX_BODY) throw new HttpError(413, 'Too large');
+    if (length > limit) throw new HttpError(413, 'Too large');
     chunks.push(chunk);
   }
   const text = Buffer.concat(chunks).toString('utf8');
@@ -56,23 +51,12 @@ async function readBody(request) {
   }
 }
 
-/** Replaces a file in one step, so a crash never leaves half a workspace behind. */
-let writes = 0;
-async function writeAtomic(path, text) {
-  const temporary = `${path}.${process.pid}.${writes++}.tmp`;
-  await writeFile(temporary, text);
-  await rename(temporary, path);
-}
+/** Each account has its own folder; ids are made by the server, never taken from a request. */
+const folderOf = (user) => join(DATA_DIR, 'accounts', user.id);
 
-const readOptional = (path) =>
-  readFile(path, 'utf8').catch((error) => {
-    if (error.code === 'ENOENT') return undefined;
-    throw error;
-  });
-
-async function listWorkspaces() {
-  const names = (await readdir(WORKSPACES)).filter((name) => name.endsWith('.json'));
-  const texts = await Promise.all(names.map((name) => readFile(join(WORKSPACES, name), 'utf8')));
+async function listWorkspaces(folder) {
+  const names = (await readdir(folder)).filter((name) => name.endsWith('.json'));
+  const texts = await Promise.all(names.map((name) => readFile(join(folder, name), 'utf8')));
   // One damaged file must not hide all the others.
   const valid = texts.filter((text, i) => {
     try {
@@ -91,19 +75,42 @@ async function api(request, response, path) {
   if (path === '/api/health' && method === 'GET') {
     return send(response, 200, '{"app":"thinker-cad"}');
   }
+  if (path === '/api/session' && method === 'GET') {
+    const { registration } = accounts;
+    return send(response, 200, JSON.stringify({ user: accounts.userOf(request), registration }));
+  }
+  if ((path === '/api/login' || path === '/api/register') && method === 'POST') {
+    const { data } = await readBody(request, 4096);
+    const user = await accounts[path.slice(5)](request, response, data);
+    return send(response, 200, JSON.stringify({ user }));
+  }
+  if (path === '/api/logout' && method === 'POST') {
+    await readBody(request, 4096);
+    accounts.logout(request, response);
+    return send(response, 204);
+  }
+
+  // Everything below belongs to an account.
+  const user = accounts.userOf(request);
+  // The page names the user it was opened for. Another tab may have signed in as someone else.
+  if (!user || request.headers['x-user'] !== user.id) throw new HttpError(401, 'Not signed in');
+  const folder = join(folderOf(user), 'workspaces');
+  const settings = join(folderOf(user), 'settings.json');
+  await mkdir(folder, { recursive: true });
+
   if (path === '/api/settings') {
-    if (method === 'GET') return send(response, 200, (await readOptional(SETTINGS)) ?? '{}');
+    if (method === 'GET') return send(response, 200, (await readOptional(settings)) ?? '{}');
     if (method === 'PUT') {
-      await writeAtomic(SETTINGS, (await readBody(request)).text);
+      await writeAtomic(settings, (await readBody(request)).text);
       return send(response, 204);
     }
   }
   if (path === '/api/workspaces' && method === 'GET') {
-    return send(response, 200, await listWorkspaces());
+    return send(response, 200, await listWorkspaces(folder));
   }
   const id = /^\/api\/workspaces\/([\w-]{1,64})$/.exec(path)?.[1];
   if (id) {
-    const file = join(WORKSPACES, `${id}.json`);
+    const file = join(folder, `${id}.json`);
     if (method === 'GET') {
       const text = await readOptional(file);
       if (text === undefined) throw new HttpError(404, 'No such workspace');
@@ -143,7 +150,28 @@ async function serveApp(request, response, path) {
   createReadStream(file).pipe(response);
 }
 
-await mkdir(WORKSPACES, { recursive: true });
+await mkdir(DATA_DIR, { recursive: true });
+const accounts = await openAccounts({
+  dataDir: DATA_DIR,
+  adminName: process.env.ADMIN_USERNAME || 'admin',
+  adminPassword: process.env.ADMIN_PASSWORD,
+  registration: process.env.REGISTRATION === 'true',
+}).catch((error) => {
+  console.error(`Cannot start: ${error.message}`);
+  process.exit(1);
+});
+
+// Files saved before there were accounts become the admin's.
+const adminFolder = folderOf({ id: 'admin' });
+await mkdir(adminFolder, { recursive: true });
+for (const name of ['workspaces', 'settings.json']) {
+  const exists = await stat(join(adminFolder, name)).catch(() => undefined);
+  if (!exists) {
+    await rename(join(DATA_DIR, name), join(adminFolder, name)).catch((error) => {
+      if (error.code !== 'ENOENT') throw error;
+    });
+  }
+}
 
 const server = createServer(async (request, response) => {
   try {
@@ -162,7 +190,9 @@ const server = createServer(async (request, response) => {
   }
 });
 
-server.listen(PORT, () => console.log(`Thinker CAD on port ${PORT}, data in ${DATA_DIR}`));
+server.listen(PORT, HOST, () =>
+  console.log(`Thinker CAD on http://${HOST}:${PORT}, data in ${DATA_DIR}`),
+);
 
 // As the container's first process, Node ignores these signals unless told to stop.
 for (const signal of ['SIGINT', 'SIGTERM']) {

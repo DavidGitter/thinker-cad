@@ -23,8 +23,14 @@ export default defineConfig({
       reuseExistingServer: false,
     },
     {
-      command: `rm -rf ${DATA_DIR} && npm run build && node docker/server.mjs`,
-      env: { PORT: '4319', DATA_DIR },
+      command: `rm -rf ${DATA_DIR} && npm run build && node server/index.mjs`,
+      env: {
+        PORT: '4319',
+        DATA_DIR,
+        ADMIN_USERNAME: 'boss',
+        ADMIN_PASSWORD: 'test-admin-password',
+        REGISTRATION: 'true',
+      },
       url: 'http://localhost:4319/api/health',
       reuseExistingServer: false,
     },

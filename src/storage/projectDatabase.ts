@@ -15,7 +15,6 @@ interface Store extends Omit<typeof serverStore, 'saveProject' | 'deleteProject'
 }
 
 let store: Promise<Store> | undefined;
-let server = false;
 
 async function detect(): Promise<Store> {
   const response = await fetch('/api/health');
@@ -23,8 +22,7 @@ async function detect(): Promise<Store> {
   if (response.status >= 500) throw new Error(`the server answered ${response.status}`);
   // Other servers answer with an error page or with index.html.
   const health = await response.json().catch(() => undefined);
-  server = health?.app === 'thinker-cad';
-  return server ? serverStore : browserStore;
+  return health?.app === 'thinker-cad' ? serverStore : browserStore;
 }
 
 function pick(): Promise<Store> {
@@ -35,8 +33,7 @@ function pick(): Promise<Store> {
   return store;
 }
 
-/** Only known once something has been read or written. */
-export const usesServer = () => server;
+export const usesServer = async () => (await pick()) === serverStore;
 
 export const saveProject = async (project: Project) => void (await (await pick()).saveProject(project));
 export const deleteProject = async (id: string) => void (await (await pick()).deleteProject(id));
