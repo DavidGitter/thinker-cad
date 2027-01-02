@@ -87,6 +87,7 @@ Models can be imported and exported as STL, OBJ, 3MF and GLB.
 | Shift+click, Shift+drag | Select several shapes, select an area |
 | Esc | Back to move, then deselect |
 | Click empty space | Deselect and back to move |
+| Drag Sketch extrusion onto a flat face | Draw on it; **Create** makes a shape |
 | T, R | Move, rotate |
 | Rotation rings | Drag along the ring for 45° steps, pull outwards for 1° steps, or type |
 | F, L | Mirror, align |

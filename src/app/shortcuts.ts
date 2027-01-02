@@ -2,6 +2,8 @@ import type { Vec3 } from '../document/types';
 import { useDocument } from '../state/documentStore';
 import { useEditor } from '../state/editorStore';
 import * as actions from './actions';
+import { useSketch } from '../state/sketchStore';
+import { finishSketch } from './sketching';
 
 export function handleKey(event: KeyboardEvent): void {
   const target = event.target as HTMLElement;
@@ -15,6 +17,17 @@ export function handleKey(event: KeyboardEvent): void {
   const command = event.ctrlKey || event.metaKey;
   const step = (editor.snap || 0.1) * (event.shiftKey ? 10 : 1);
   const nudge = (delta: Vec3) => () => actions.nudge(delta);
+
+  // While drawing, keys act on the sketch and leave the design alone.
+  if (editor.mode === 'sketch') {
+    const sketch = useSketch.getState();
+    if (key === 'escape') sketch.set({ pen: undefined });
+    else if (key === 'enter' && !target.closest('button')) finishSketch();
+    else if (key === 'backspace' || key === 'delete' || (command && key === 'z')) sketch.undo();
+    else if (!command) return;
+    event.preventDefault();
+    return;
+  }
 
   const { undo, redo } = useDocument.getState();
   const withCommand: Record<string, () => void> = {

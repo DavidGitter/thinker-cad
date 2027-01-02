@@ -1,3 +1,4 @@
+import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { useState } from 'react';
 import { Vector3 } from 'three';
 import { align, setText, updateNode, updateSelection } from '../app/actions';
@@ -12,6 +13,7 @@ import { useEditor } from '../state/editorStore';
 import { NumberField } from './NumberField';
 import { GearOptions } from './GearOptions';
 import { PropertySlider } from './PropertySlider';
+import { SketchPanel } from './SketchPanel';
 import { ThreadOptions } from './ThreadOptions';
 
 const SWATCHES = ['#e5484d', '#f28c28', '#f5d90a', '#30a46c', '#2e8fe0', '#8e5bd9', '#9aa4b2', '#2b2f36'];
@@ -223,10 +225,38 @@ export function Inspector() {
   const selection = useEditor((s) => s.selection);
   const selected = nodes.filter((n) => selection.includes(n.id));
   const node = selected.length === 1 ? selected[0] : undefined;
+  const sketching = useEditor((s) => s.mode === 'sketch');
+  const hidden = useEditor((s) => s.propertiesHidden);
+  const setHidden = (propertiesHidden: boolean) => useEditor.getState().set({ propertiesHidden });
+
+  if (hidden) {
+    return (
+      <div className="relative w-0">
+        <button
+          className="absolute right-0 top-1/2 z-10 flex h-14 w-6 -translate-y-1/2 cursor-pointer items-center justify-center rounded-l-lg border border-r-0 border-slate-300 bg-white text-slate-600 shadow-md hover:bg-sky-50"
+          aria-label="Show properties"
+          title="Show properties"
+          onClick={() => setHidden(false)}
+        >
+          <ChevronLeft size={18} />
+        </button>
+      </div>
+    );
+  }
 
   return (
-    <aside data-testid="inspector" className="w-60 shrink-0 space-y-4 overflow-y-auto border-l border-slate-200 bg-white p-3">
-      {!selected.length && (
+    <aside data-testid="inspector" className="relative w-60 shrink-0 space-y-4 overflow-y-auto border-l border-slate-200 bg-white p-3">
+      <button
+        className="absolute right-2 top-2 cursor-pointer rounded p-0.5 text-slate-500 hover:bg-slate-100 hover:text-slate-800"
+        aria-label="Hide properties"
+        title="Hide properties"
+        onClick={() => setHidden(true)}
+      >
+        <ChevronRight size={18} />
+      </button>
+      {sketching && <SketchPanel />}
+
+      {!sketching && !selected.length && (
         <div className="space-y-2 text-xs text-slate-500">
           <h2 className="heading">Properties</h2>
           <p>Select a shape to edit it. Shift+click or Shift+drag selects several.</p>

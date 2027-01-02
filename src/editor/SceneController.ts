@@ -5,6 +5,9 @@ import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js';
 import { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeometry.js';
 import { addShape } from '../app/actions';
+import { cancelSketch, startSketch } from '../app/sketching';
+import { useSketch } from '../state/sketchStore';
+import { SketchPad } from './SketchPad';
 import { hasFreeformEdges } from '../document/bevel';
 import {
   BACKGROUND, createGeometry, createLights, createMaterial, styleMaterial,
@@ -47,6 +50,8 @@ interface Turn {
 
 type Gesture =
   | { kind: 'click'; x: number; y: number }
+  /** Drawing in a sketch. */
+  | { kind: 'draw' }
   | {
       kind: 'rotate';
       x: number;
@@ -189,6 +194,9 @@ export class SceneController {
   private dimensions = [0, 1, 2].map(() => document.createElement('button'));
   private axisButtons: AxisButtons;
   private rings: RotationRings;
+  private sketch = new SketchPad();
+  /** The plane of the sketch the camera was last turned to. */
+  private facing?: object;
   private valueEditor: ValueEditor;
   /** How far a ring has been dragged, in degrees. */
   private swept = 0;
@@ -220,7 +228,7 @@ export class SceneController {
     this.camera.up.copy(Z);
     this.scene.add(...createLights());
 
-    this.scene.add(this.grid, this.ruler, this.pivot);
+    this.scene.add(this.grid, this.ruler, this.pivot, this.sketch.object);
     this.rings = new RotationRings(host, this.scene, (axis, degrees) => this.typeAngle(axis, degrees));
 
     // Registered before the controls so it can claim presses on shapes first.
@@ -260,6 +268,7 @@ export class SceneController {
       () => resize.disconnect(),
       useDocument.subscribe(() => this.sync()),
       useEditor.subscribe(() => this.sync()),
+      useSketch.subscribe(() => this.sketch.sync()),
     );
 
     this.setView('home');
@@ -287,6 +296,9 @@ export class SceneController {
     this.dimensions.forEach((label) => label.remove());
     this.axisButtons.dispose();
     this.rings.dispose();
+    this.sketch.dispose();
+    // An unfinished drawing does not follow to another workspace.
+    cancelSketch();
     this.selectionBox.remove();
     this.valueEditor.close();
     this.knobs.forEach((k) => k.element.remove());
@@ -314,6 +326,38 @@ export class SceneController {
     this.orbit.target.copy(target);
     this.camera.position.copy(target).addScaledVector(direction.normalize(), distance);
     this.orbit.update();
+  }
+
+  /** Looks straight at a face, from far enough to have room for drawing. */
+  private face(origin: Vec3, normal: Vec3): void {
+    const direction = new THREE.Vector3(...normal).normalize();
+    // Looking exactly along the up axis leaves the camera's turn undefined.
+    if (Math.abs(direction.z) > 0.999) direction.y -= 0.001;
+    this.orbit.target.set(...origin);
+    this.camera.position.copy(this.orbit.target).addScaledVector(direction.normalize(), 110);
+    this.orbit.update();
+  }
+
+  /** The flat face under the pointer, as a plane to draw on, and the shape it belongs to. */
+  private flatFace(): { origin: Vec3; normal: Vec3; id: string } | undefined {
+    const hit = this.hitShape();
+    if (!hit?.face) return;
+    const mesh = hit.object as THREE.Mesh;
+    // On a curved surface the shading normals differ from corner to corner.
+    const normals = mesh.geometry.getAttribute('normal');
+    const [a, b, c] = [hit.face.a, hit.face.b, hit.face.c].map((i) =>
+      new THREE.Vector3().fromBufferAttribute(normals, i),
+    );
+    if (a.distanceTo(b) > 0.01 || a.distanceTo(c) > 0.01) return;
+    const normal = hit.face.normal.clone().transformDirection(mesh.matrixWorld);
+    // The grid is centred where the shape's middle meets the face.
+    const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(normal, hit.point);
+    const origin = plane.projectPoint(mesh.position, new THREE.Vector3());
+    return {
+      origin: origin.toArray().map(clean) as Vec3,
+      normal: normal.toArray().map(clean) as Vec3,
+      id: mesh.userData.id as string,
+    };
   }
 
   private listen(
@@ -396,7 +440,16 @@ export class SceneController {
       mesh.position.set(...node.position);
       mesh.quaternion.copy(toQuaternion(node.rotation));
       mesh.scale.set(1, 1, 1);
+      const wasSeeThrough = mesh.material.transparent;
       styleMaterial(mesh.material, node);
+      // Behind a drawing the shapes are faint, the one drawn on less so than the others.
+      if (mode === 'sketch') {
+        mesh.material.transparent = true;
+        mesh.material.depthWrite = false;
+        mesh.material.opacity = node.id === useSketch.getState().target ? 0.3 : 0.08;
+      }
+      // Switching between opaque and see-through only takes effect in a rebuilt material.
+      if (mesh.material.transparent !== wasSeeThrough) mesh.material.needsUpdate = true;
       edges.visible = selection.includes(node.id);
 
       const key = shapeKey(node);
@@ -418,9 +471,14 @@ export class SceneController {
     this.grid.position.set(...workplane.origin);
     this.grid.quaternion.setFromUnitVectors(Z, normal);
 
+    this.grid.visible = mode !== 'sketch';
+    const { plane } = useSketch.getState();
+    if (mode !== 'sketch' && plane) useSketch.getState().close();
+    else if (plane && plane !== this.facing) this.face(plane.origin, plane.normal);
+    this.facing = mode === 'sketch' ? plane : undefined;
     if (mode !== 'ruler' && this.rulerPoints.length) this.setRuler([]);
     this.renderer.domElement.style.cursor =
-      mode === 'workplane' || mode === 'ruler' ? 'crosshair' : '';
+      mode === 'workplane' || mode === 'ruler' || mode === 'sketch' ? 'crosshair' : '';
 
     // Leave the gizmo alone while the user is holding it.
     if (!this.gizmo.dragging) this.attachGizmo();
@@ -1104,6 +1162,12 @@ export class SceneController {
     if (event.button !== 0 || this.gizmo?.axis) return;
     const { mode, selection, select } = useEditor.getState();
     this.aim(event);
+    if (mode === 'sketch') {
+      this.orbit.enabled = false;
+      this.gesture = { kind: 'draw' };
+      this.sketch.press(this.raycaster.ray, event.clientX, event.clientY);
+      return;
+    }
     const ring = this.rings.pick(this.raycaster);
     if (ring) {
       this.grabRing(event, ring);
@@ -1155,6 +1219,12 @@ export class SceneController {
 
   private onPointerMove = (event: PointerEvent): void => {
     const gesture = this.gesture;
+    const over = event.target === this.renderer.domElement;
+    if (useEditor.getState().mode === 'sketch' && (gesture?.kind === 'draw' || (!gesture && over))) {
+      this.aim(event);
+      this.sketch.move(this.raycaster.ray, event.clientX, event.clientY);
+      return;
+    }
     if (!gesture) {
       this.aim(event);
       const ring = event.target === this.renderer.domElement ? this.rings.pick(this.raycaster) : undefined;
@@ -1186,6 +1256,12 @@ export class SceneController {
     this.pivot.visible = true;
     this.selectionBox.classList.add('hidden');
     if (!gesture || event.button !== 0) return;
+
+    if (gesture.kind === 'draw') {
+      this.aim(event);
+      this.sketch.release(this.raycaster.ray);
+      return;
+    }
 
     if (gesture.kind === 'box') {
       if (gesture.moved) this.selectArea(gesture, event);
@@ -1260,6 +1336,12 @@ export class SceneController {
     if (!kind) return;
     event.preventDefault();
     this.aim(event);
+    if (kind === 'sketch') {
+      const face = this.flatFace();
+      if (face) startSketch(face, face.id);
+      else useEditor.getState().notify('Drop Sketch extrusion onto a flat face of a shape.');
+      return;
+    }
     const surface = this.surface();
     if (!surface) return;
     const point = surface.onShape

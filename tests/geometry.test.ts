@@ -1,3 +1,4 @@
+import { extrusionOf, profileOf, type Segment } from '../src/document/sketch';
 import { BufferAttribute, BufferGeometry, EdgesGeometry, Vector3 } from 'three';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { createPrimitive } from '../src/document/factory';
@@ -390,5 +391,40 @@ describe('resting on what is beneath', () => {
     // Through the hole, and onto the wall.
     expect(restingHeight(kernel, pin, [ring])).toBe(0);
     expect(restingHeight(kernel, at(pin, ring.size[0] / 2 - 1, 0, 40), [ring])).toBeCloseTo(top, 4);
+  });
+});
+
+describe('sketch extrusion', () => {
+  const ring = (points: [number, number][]): Segment[] =>
+    points.map((p, i) => [p, points[(i + 1) % points.length]]);
+  const top = { origin: [0, 0, 20] as [number, number, number], normal: [0, 0, 1] as [number, number, number] };
+  const square = ring([[-5, -5], [5, -5], [5, 5], [-5, 5]]);
+  const make = (segments: Segment[], plane = top) =>
+    ({ ...createPrimitive('sketch'), ...extrusionOf(profileOf(segments).loops, plane) }) as ShapeNode;
+
+  it('stands on the face it was drawn on, as deep as the default', () => {
+    const node = make(square);
+    expect(node.size).toEqual([10, 10, 20]);
+    expect(node.position).toEqual([0, 0, 30]);
+    expect(volume(node)).toBeCloseTo(2000, 2);
+  });
+
+  it('grows sideways out of an upright face', () => {
+    const node = make(square, { origin: [10, 0, 10], normal: [1, 0, 0] });
+    expect(node.position).toEqual([20, 0, 10]);
+  });
+
+  it('cuts a hole for an outline inside another', () => {
+    const hole = ring([[-2, -2], [2, -2], [2, 2], [-2, 2]]);
+    expect(volume(make([...square, ...hole]))).toBeCloseTo((100 - 16) * 20, 2);
+  });
+
+  it('says why a drawing makes no shape', () => {
+    expect(profileOf(square.slice(1)).problem).toMatch('closed');
+    expect(profileOf(ring([[0, 0], [10, 10], [10, 0], [0, 10]])).problem).toMatch('cross');
+    expect(profileOf([...square, [[-5, -5], [0, -9]], [[0, -9], [-5, -5]]]).problem).toBeDefined();
+    expect(profileOf(ring([[0, 0], [5, 0], [10, 0]])).problem).toBeDefined();
+    // A loose line is simply left out.
+    expect(profileOf([...square, [[20, 0], [30, 0]]]).loops).toHaveLength(1);
   });
 });

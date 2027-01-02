@@ -7,6 +7,7 @@ const HINTS = {
   ruler: 'Click two points to measure. Esc to finish.',
   mirror: 'Click an arrow to mirror the selection along that axis. Esc to finish.',
   align: 'Select two or more shapes (Shift+click), then click a dot to line them up. Esc to finish.',
+  sketch: 'Draw a closed outline, then press Create.',
   select: '',
 };
 

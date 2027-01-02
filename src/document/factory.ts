@@ -24,6 +24,8 @@ export const PRIMITIVES: Record<PrimitiveKind, { label: string; color: string; s
   femaleThread: { label: 'Female thread', color: '#b08d57', size: nutSize('hex', 16, 8.4) },
   // Module 2 with 18 teeth.
   gear: { label: 'Gear', color: '#c28f2c', size: [40, 40, 8] },
+  // Drawn on a face; see app/sketching.
+  sketch: { label: 'Sketch extrusion', color: '#0f9d8a', size: [20, 20, 20] },
   // Width is replaced by the measured width of the text.
   text: { label: 'Text', color: '#30a46c', size: [40, 10, 4] },
 };
@@ -67,6 +69,8 @@ export function createPrimitive(kind: PrimitiveKind, position: Vec3 = [0, 0, 10]
       return { ...base, kind, ...thread, diameter: 10, outline: 'hex' };
     case 'gear':
       return { ...base, kind, teeth: 18, bore: 8, pressureAngle: 20, helix: 0, backlash: 0.15 };
+    case 'sketch':
+      return { ...base, kind, loops: [[[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]]] };
     case 'text':
       return { ...base, kind, text: 'TEXT' };
     default:

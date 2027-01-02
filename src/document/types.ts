@@ -1,3 +1,4 @@
+export type Vec2 = [number, number];
 export type Vec3 = [number, number, number];
 
 export type PrimitiveKind =
@@ -15,6 +16,7 @@ export type PrimitiveKind =
   | 'maleThread'
   | 'femaleThread'
   | 'gear'
+  | 'sketch'
   | 'text';
 
 export type GroupOp = 'group' | 'union' | 'subtract' | 'intersect';
@@ -69,6 +71,8 @@ export type ShapeNode = NodeBase &
     | { kind: 'wedge' }
     | { kind: 'polygon'; sides: number }
     | { kind: 'star'; points: number; innerRatio: number }
+    /** A drawing given a depth. Outlines are scaled into -0.5 to 0.5; one inside another is a hole. */
+    | { kind: 'sketch'; loops: Vec2[][] }
     /** A spur or helical gear. Width is its outer diameter, which gives the module. */
     | {
         kind: 'gear';

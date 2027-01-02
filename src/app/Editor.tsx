@@ -4,12 +4,14 @@ import { ShapeLibrary } from '../components/ShapeLibrary';
 import { StatusBar } from '../components/StatusBar';
 import { Toolbar } from '../components/Toolbar';
 import { Viewport } from '../editor/Viewport';
+import { useEditor } from '../state/editorStore';
 import { loadProject } from '../storage/session';
 import { showWorkspaces } from './routes';
 import { handleKey } from './shortcuts';
 
 export function Editor({ id }: { id: string }) {
   const [loaded, setLoaded] = useState(false);
+  const sketching = useEditor((s) => s.mode === 'sketch');
 
   useEffect(() => {
     let current = true;
@@ -38,9 +40,14 @@ export function Editor({ id }: { id: string }) {
 
   return (
     <div className="flex h-full flex-col bg-slate-50 text-slate-800">
-      <Toolbar />
+      {/* While drawing, only the sketch can be worked on. */}
+      <div inert={sketching} className={sketching ? 'opacity-50' : ''}>
+        <Toolbar />
+      </div>
       <div className="flex min-h-0 flex-1">
-        <ShapeLibrary />
+        <div inert={sketching} className={`flex ${sketching ? 'opacity-50' : ''}`}>
+          <ShapeLibrary />
+        </div>
         <Viewport />
         <Inspector />
       </div>

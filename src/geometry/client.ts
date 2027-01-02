@@ -49,7 +49,9 @@ export function shapeKey(node: ShapeNode): string {
             ? [node.sides]
             : node.kind === 'star'
               ? [node.points, node.innerRatio]
-              : node.kind === 'gear'
+              : node.kind === 'sketch'
+                ? node.loops
+                : node.kind === 'gear'
                 ? [node.teeth, node.bore, node.pressureAngle, node.helix, node.backlash]
                 : node.kind === 'maleThread' || node.kind === 'femaleThread'
                 ? [

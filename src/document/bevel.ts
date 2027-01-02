@@ -2,7 +2,7 @@ import type { ShapeNode } from './types';
 
 export const DEFAULT_BEVEL_STEPS = 4;
 
-const FREEFORM = ['text', 'group', 'mesh', 'pyramid', 'triangle', 'polygon', 'star', 'gear'];
+const FREEFORM = ['text', 'group', 'mesh', 'pyramid', 'triangle', 'polygon', 'star', 'gear', 'sketch'];
 
 /** These have edges that can only be rounded by the slower general-purpose method. */
 export const hasFreeformEdges = (node: ShapeNode): boolean => FREEFORM.includes(node.kind);

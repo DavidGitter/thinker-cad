@@ -203,6 +203,11 @@ function unmirrored(kernel: Kernel, node: ShapeNode, track: Track): Manifold {
       const body = spurGear(kernel.wasm, gear, height, node.bore, node.helix, track);
       return depth === width ? body : track(body.scale([1, depth / width, 1]));
     }
+    case 'sketch': {
+      // Even-odd, so that an outline inside another cuts a hole.
+      const outline = track(kernel.wasm.CrossSection.evenOdd(node.loops));
+      return track(track(outline.extrude(node.size[2], 0, 0, [1, 1], true)).scale([node.size[0], node.size[1], 1]));
+    }
     case 'text':
       return fit(textShape(kernel, node.text, track), node.size, track);
     case 'mesh':

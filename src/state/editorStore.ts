@@ -2,7 +2,7 @@ import { create } from 'zustand';
 import type { ShapeNode, Vec3 } from '../document/types';
 
 export type Tool = 'translate' | 'rotate';
-export type Mode = 'select' | 'workplane' | 'ruler' | 'mirror' | 'align';
+export type Mode = 'select' | 'workplane' | 'ruler' | 'mirror' | 'align' | 'sketch';
 
 export interface Workplane {
   origin: Vec3;
@@ -23,6 +23,8 @@ interface EditorState {
   /** Size of the build plate in mm, along X and Y. */
   plateWidth: number;
   plateDepth: number;
+  /** The properties panel can be folded away to give the view more room. */
+  propertiesHidden: boolean;
   workplane: Workplane;
   clipboard: ShapeNode[];
   message: string;
@@ -40,6 +42,7 @@ export const useEditor = create<EditorState>()((set) => ({
   snap: 1,
   plateWidth: 200,
   plateDepth: 200,
+  propertiesHidden: false,
   workplane: GROUND,
   clipboard: [],
   message: '',

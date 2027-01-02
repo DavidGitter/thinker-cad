@@ -193,6 +193,8 @@ test('resize with the knobs and place on the ground', async ({ page }) => {
   await expect(page.getByTestId('save-state')).toHaveText('Saved');
 
   const drag = async (knob: string, dx: number, dy: number) => {
+    // The knobs move with the next frame drawn; read their position only after that.
+    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
     const at = (await page.getByTestId(`knob-${knob}`).boundingBox())!;
     const [x, y] = [at.x + at.width / 2, at.y + at.height / 2];
     await page.mouse.move(x, y);
@@ -744,4 +746,81 @@ test('the build plate can be resized and stays that way', async ({ page }) => {
   await page.getByRole('button', { name: 'Home' }).click();
   await page.waitForTimeout(1000);
   await page.screenshot({ path: 'test-results/plate.png' });
+});
+
+test('draw on a face with Sketch extrusion', async ({ page }) => {
+  await shape(page, 'Box').click();
+  await expect(page.getByTestId('save-state')).toHaveText('Saved');
+  await page.getByRole('button', { name: 'Top', exact: true }).click();
+  const view = page.getByTestId('viewport');
+  const area = (await view.boundingBox())!;
+  const start = () => shape(page, 'Sketch extrusion').dragTo(view);
+  const create = page.getByRole('button', { name: 'Create' });
+  const [x, y] = [area.x + area.width / 2, area.y + area.height / 2];
+  const click = async (...points: [number, number][]) => {
+    for (const [dx, dy] of points) await page.mouse.click(x + dx, y + dy);
+  };
+
+  await start();
+  await expect(page.getByRole('heading', { name: 'Sketch extrusion' })).toBeVisible();
+  await expect(create).toBeDisabled();
+  await page.waitForTimeout(500);
+  await click([-100, 80], [100, 80], [0, -90], [-100, 80]);
+  await expect(page.getByText('The outline is closed.')).toBeVisible();
+  await page.screenshot({ path: 'test-results/sketch.png' });
+  // Undo takes back one line and leaves the design alone.
+  await page.keyboard.press('Control+z');
+  await expect(create).toBeDisabled();
+  await expect(count(page)).toHaveText('1 object');
+  await page.getByRole('button', { name: 'Clear' }).click();
+
+  // Freehand: a rough ring that stops just short of its start closes itself.
+  await page.getByLabel('Drawing grid').selectOption('2');
+  const at = (degrees: number): [number, number] => [
+    x + 90 * Math.cos((degrees * Math.PI) / 180),
+    y + 90 * Math.sin((degrees * Math.PI) / 180),
+  ];
+  await page.mouse.move(...at(0));
+  await page.mouse.down();
+  for (let degrees = 5; degrees <= 355; degrees += 5) await page.mouse.move(...at(degrees));
+  await page.mouse.up();
+  await expect(page.getByText('The outline is closed.')).toBeVisible();
+  await page.screenshot({ path: 'test-results/sketch-free.png' });
+  await create.click();
+  await expect(count(page)).toHaveText('2 objects');
+  await expect(field(page, 'Height')).toHaveValue('20');
+  // It stands on top of the 20 mm box.
+  await expect(inspector(page).locator('label', { hasText: /^Z$/ }).first().locator('input')).toHaveValue('30');
+  await page.getByRole('button', { name: 'Home' }).click();
+  await page.waitForTimeout(800);
+  await page.screenshot({ path: 'test-results/sketch-made.png' });
+
+  await page.getByRole('button', { name: 'Top', exact: true }).click();
+  await start();
+  await page.getByRole('button', { name: 'Cancel' }).click();
+  await expect(count(page)).toHaveText('2 objects');
+});
+
+test('the properties panel folds away and comes back', async ({ page }) => {
+  await shape(page, 'Box').click();
+  const view = page.getByTestId('viewport');
+  const width = async () => (await view.boundingBox())!.width;
+  const before = await width();
+  await page.getByRole('button', { name: 'Hide properties' }).click();
+  await expect(inspector(page)).toHaveCount(0);
+  expect(await width()).toBeGreaterThan(before + 200);
+  await page.screenshot({ path: 'test-results/folded.png' });
+
+  // At the right-hand edge of the window.
+  const show = page.getByRole('button', { name: 'Show properties' });
+  const box = (await show.boundingBox())!;
+  expect(box.x + box.width).toBeCloseTo(page.viewportSize()!.width, 0);
+  await show.click();
+  await expect(field(page, 'Width')).toHaveValue('20');
+
+  // Drawing needs the panel, so it opens by itself.
+  await page.getByRole('button', { name: 'Hide properties' }).click();
+  await page.getByRole('button', { name: 'Top', exact: true }).click();
+  await shape(page, 'Sketch extrusion').dragTo(view);
+  await expect(page.getByRole('heading', { name: 'Sketch extrusion' })).toBeVisible();
 });

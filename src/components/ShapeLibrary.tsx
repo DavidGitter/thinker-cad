@@ -1,9 +1,10 @@
 import {
   Bolt, Box, Circle, Cog, Screw, CircleDot, Cone, Cylinder, Hexagon, Pyramid, Star, Torus, Triangle,
-  Type, createLucideIcon,
+  PenLine, Type, createLucideIcon,
 } from 'lucide-react';
 import { addShape } from '../app/actions';
 import { PRIMITIVES } from '../document/factory';
+import { useEditor } from '../state/editorStore';
 import type { PrimitiveKind } from '../document/types';
 import { SHAPE_DRAG_TYPE } from '../editor/SceneController';
 
@@ -27,6 +28,7 @@ const ICONS = {
   maleThread: Screw,
   femaleThread: Bolt,
   gear: Cog,
+  sketch: PenLine,
   text: Type,
 };
 
@@ -42,7 +44,12 @@ export function ShapeLibrary() {
               key={kind}
               draggable
               onDragStart={(e) => e.dataTransfer.setData(SHAPE_DRAG_TYPE, kind)}
-              onClick={() => void addShape(kind)}
+              title={kind === 'sketch' ? 'Drag onto a flat face of a shape, then draw on it' : undefined}
+              onClick={() =>
+                kind === 'sketch'
+                  ? useEditor.getState().notify('Drag Sketch extrusion onto a flat face of a shape.')
+                  : void addShape(kind)
+              }
               className="flex aspect-square cursor-grab flex-col items-center justify-center gap-1 rounded-lg border border-slate-200 text-xs hover:border-sky-400 hover:bg-sky-50"
             >
               <Icon size={30} color={PRIMITIVES[kind].color} />
