@@ -1,6 +1,6 @@
 # Thinker CAD
 
-A local, Tinkercad-style 3D modelling editor that runs in the browser.
+A simple local 3D modelling editor that runs in the browser.
 
 ## Getting started
 
